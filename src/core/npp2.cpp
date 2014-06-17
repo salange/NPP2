@@ -435,21 +435,22 @@ double Net::train(const PatternSet* pattern, int threads, bool id, const ErrorFu
 // b) it only processes a fraction of the training pattern; therefore the more complicated loop over the pattern.
 void Net::trainWorker(WorkerData* arg)
 {
-  int pos = (arg->thread+1) * topoData.outCount;
+  int inPos = (arg->thread+1) * topoData.inCount;
+  int outPos = (arg->thread+1) * topoData.outCount;
   int perBatch = arg->pattern->pattern_count / arg->numMiniBatches;
 
   for (int i=perBatch * arg->batch + arg->thread; 
        i < arg->pattern->pattern_count && (i < perBatch*(arg->batch+1)+arg->thread || arg->batch == arg->numMiniBatches-1); 
        i+= arg->numThreads) {
-    forwardPass(arg->pattern->input[i], &outVec[pos], arg->thread+1);
+    forwardPass(arg->pattern->input[i], &outVec[outPos], arg->thread+1);
     
     FTYPE* target = arg->trainId ? arg->pattern->input[i] : arg->pattern->target[i];
     
     for (int d=0; d < topoData.outCount; d++) {
-      arg->tss += arg->errorFunction->error(outVec[pos+d], target[d]); 
-      outVec[pos+d] = arg->errorFunction->deriv(outVec[pos+d], target[d]); 
+      arg->tss += arg->errorFunction->error(outVec[outPos+d], target[d]);
+      outVec[outPos+d] = arg->errorFunction->deriv(outVec[outPos+d], target[d]);
     }
-    backwardPass(&outVec[pos], &inVec[pos], arg->thread+1);
+    backwardPass(&outVec[outPos], &inVec[inPos], arg->thread+1);
   }
 }
 
