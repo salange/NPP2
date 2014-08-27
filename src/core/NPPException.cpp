@@ -45,8 +45,8 @@ NPPException::NPPException (const std::string& description) {
 #endif
 }
 
-std::string NPPException::what () throw () {
-  return description;
+const char* NPPException::what () const throw () {
+  return description.c_str();
 }
 
 const std::vector<std::string>& NPPException::backtrace () throw () {
