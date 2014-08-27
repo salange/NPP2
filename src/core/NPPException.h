@@ -58,7 +58,7 @@ namespace NPP2 {
     virtual ~NPPException () throw() {;}
     
     /** returns the verbal description of the error  */
-    virtual std::string what () throw();
+    virtual const char* what () const throw();
     
     /** returns the backtracke */
     virtual const std::vector<std::string>& backtrace () throw ();

@@ -113,8 +113,8 @@ namespace NPP2 {
    *   as these are the same in each thread and are not touched (changed) by the
    *   threads but only after joining partial results from the different threads.
    */
-  struct BasicLayerType {
-    
+  class BasicLayerType {
+  public:
     /** Correspoding class holding the arguments, every layer does expect
      * during construction: this are the number of units in columns and rows */
     class BasicLayerArguments : public LayerArguments {
