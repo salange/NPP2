@@ -1,182 +1,49 @@
 <!DOCTYPE html>
 <html>
-<head>
-  <meta charset='utf-8'>
 
-  <title>salange/NPP2 @ GitHub</title>
+  <head>
+    <meta charset='utf-8'>
+    <meta http-equiv="X-UA-Compatible" content="chrome=1">
+    <meta name="description" content="Npp2 : N++2: Multi-threaded neural network simulator. Simulates deep autoencoder networks with millions of weights as well as traditional multi-layer perceptrons with only a few hundred weights.">
 
-  <style type="text/css">
-    body {
-      margin-top: 1.0em;
-      background-color: #FFF;
-      font-family: Helvetica, Arial, FreeSans, san-serif;
-      color: #000000;
-    }
-    #container {
-      margin: 0 auto;
-      width: 700px;
-    }
-    h1 { font-size: 3.8em; color: #333; margin-bottom: 3px; }
-    h1 .small { font-size: 0.4em; }
-    h1 a { text-decoration: none }
-    h2 { font-size: 1.5em; color: #333; }
-    h3 { text-align: center; color: #333; }
-    a { color: #fa1; }
-    .description { font-size: 1.2em; margin-bottom: 30px; margin-top: 30px; font-style: italic;}
-    .download { float: right; }
-    pre { background: #fdfeff; color: #000; padding: 15px; font-family: Courier, serif; border-color: #def; border-style: solid; border-width: thin; }
-    hr { border: 0; width: 80%; border-bottom: 1px solid #aaa}
-    .footer { text-align:center; padding-top:30px; font-style: italic; }
-  </style>
-</head>
+    <link rel="stylesheet" type="text/css" media="screen" href="stylesheets/stylesheet.css">
 
-<body>
-  <a href="https://github.com/salange/NPP2"><img style="position: absolute; top: 0; right: 0; border: 0;" src="http://s3.amazonaws.com/github/ribbons/forkme_right_darkblue_121621.png" alt="Fork me on GitHub" /></a>
+    <title>Npp2</title>
+  </head>
 
-  <div id="container">
+  <body>
 
-    <div class="download">
-      <a href="https://github.com/salange/NPP2/zipball/master">
-        <img border="0" width="90" src="https://github.com/images/modules/download/zip.png"></a>
-      <a href="https://github.com/salange/NPP2/tarball/master">
-        <img border="0" width="90" src="https://github.com/images/modules/download/tar.png"></a>
+    <!-- HEADER -->
+    <div id="header_wrap" class="outer">
+        <header class="inner">
+          <a id="forkme_banner" href="https://github.com/salange/NPP2">View on GitHub</a>
+
+          <h1 id="project_title">Npp2</h1>
+          <h2 id="project_tagline">N++2: Multi-threaded neural network simulator. Simulates deep autoencoder networks with millions of weights as well as traditional multi-layer perceptrons with only a few hundred weights.</h2>
+
+            <section id="downloads">
+              <a class="zip_download_link" href="https://github.com/salange/NPP2/zipball/master">Download this project as a .zip file</a>
+              <a class="tar_download_link" href="https://github.com/salange/NPP2/tarball/master">Download this project as a tar.gz file</a>
+            </section>
+        </header>
     </div>
 
-    <h1><a href="https://github.com/salange/NPP2">NPP2</a>
-      <span class="small">by <a href="https://github.com/salange">salange</a></span></h1>
+    <!-- MAIN CONTENT -->
+    <div id="main_content_wrap" class="outer">
+      <section id="main_content" class="inner">
+        <p>.</p>
+      </section>
+    </div>
 
-    <div class="description">
-      N++2: Multi-threaded neural network simulator in C++. Simulates deep autoencoder networks with millions of weights as well as traditional multi-layer perceptrons with only a few hundred weights.
+    <!-- FOOTER  -->
+    <div id="footer_wrap" class="outer">
+      <footer class="inner">
+        <p class="copyright">Npp2 maintained by <a href="https://github.com/salange">salange</a></p>
+        <p>Published with <a href="https://pages.github.com">GitHub Pages</a></p>
+      </footer>
     </div>
 
     
-      <p>N++2 is a multi-threaded neural network simulator for simulating large
-neural networks with millions of weights. During the training procedure,
-it makes heavy use of multi-core CPUs using several threads for propagating
-multiple training patterns in parallel. Relying on CBLAS calls where 
-appropriate, n++2 is also able to benefit of a CPU's SIMD-capabilities.</p>
 
-<p>N++2 is able to speed-up training of "simple" multi-layer perceptrons with 
-only one or two hidden layers and a few hundred connections. But it's main
-purpose is to simulate huge neural networks with a number of hidden layers
-and up to millions of weights in a "deep learning" setting. For this 
-purpose, n++2 offers additional facilities for constructing symmetric 
-autoencoder neural networks, easy layer-wise pre-training and for arranging
-neurons in two-dimensional layers (helpful for processing images). Besides
-fully connected layer types n++2 also comes with an implementation of sparse
-connection structures, including receptive fields and shared-weights. Thus,
-n++2 can also be used to simulate LeCun's convolutional neural networks and
-to combine these sparse techniques with deep learning and layer-wise 
-pretraining. </p>
-
-<p>N++2 uses Martin Riedmiller's Resilient Propagation (RProp) for fast and 
-reliable training of the neural networks. N++2 builds on Riedmiller's 
-original (non-parallel) implementation n++ and uses mainly the same interface 
-(API) to the "simulator core", although the internal structure of the neural 
-networks in n++2 is different. On a dual quad-core CPU with two threads
-per core (16 threads in parallel) n++2 is about 27 times faster than the
-original n++.</p>
-    
-
-    
-      <h2>Dependencies</h2>
-      <p>POSIX Threads (pthread)<br />
-CBLAS</p>
-    
-
-    
-      <h2>Install</h2>
-      <p>N++2 was tested on:<br />
-- OS X Lion   (Xcode and cmake)<br />
-- Ubuntu 10.04 LTS  (cmake)</p>
-
-
-<h3>Building n++2 using cmake:</h3>
-
-<p>Create a build-directory for storing configuration and temporary files:<br />
-<pre>> mkdir build_cmake</pre></p>
-
-<p>Change to directory:<br/>
-<pre>> cd build_cmake</pre></p>
-
-<p>Configure cmake and create make files (also builds the demos):<br/>
-<pre>> cmake -DDEMOS=ON ..</pre></p>
-
-<p>Build and install n++2:<br/>
-<pre>> make
-> make install</pre></p>
-
-
-<h3>Create API-documentation from sources:</h3>
-<pre>> make doc</pre>
-
-</p>The documentation can be found in<br />
-<pre>doc/api/html/</pre>
-</p>
-    
-
-    
-      <h2>License</h2>
-      <p> Copyright (c) 2009-2011, Sascha Lange <sascha77@googlemail.com>, 
- All rights reserved.</p>
- 
- <pRedistribution and use in source and binary forms, with or without 
- modification, are permitted provided that the following conditions are met:</p>
- 
- <ul>
- <li> Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.</li>
- 
- <li> Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.</li>
- 
- <li> Neither the name of Sascha Lange Software nor the names of its 
-   contributors may be used to endorse or promote products derived from this
-   software without specific prior written permission.</li>
-</ul>
- 
-<p> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE 
- ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR 
- CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF 
- SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS 
- INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN 
- CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) 
- ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE 
- POSSIBILITY OF SUCH DAMAGE.</p>
-    
-
-    
-      <h2>Authors</h2>
-      <p>slange (sascha77@googlemail.com)
-<br/>      </p>
-    
-
-    
-      <h2>Contact</h2>
-      <p><a href="http://www.sascha-lange.name">Sascha Lange</a> (<a href="mailto:sascha77@googlemail.com">sascha77@googlemail.com</a>)
-<br/>      </p>
-    
-
-    <h2>Download</h2>
-    <p>
-      You can download this project in either
-      <a href="https://github.com/salange/NPP2/zipball/master">zip</a> or
-      <a href="https://github.com/salange/NPP2/tarball/master">tar formats.
-    </p>
-    <p>You can also clone the project with <a href="http://git-scm.com">Git</a>
-      by running:
-      <pre>$ git clone git://github.com/salange/NPP2</pre>
-    </p>
-
-    <div class="footer">
-      get the source code on GitHub : <a href="https://github.com/salange/NPP2">salange/NPP2</a>
-    </div>
-
-  </div>
-
-</body>
+  </body>
 </html>
