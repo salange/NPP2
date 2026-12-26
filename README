@@ -2,11 +2,12 @@ History of N++2
 
 1994       Martin Riedmiller writes n++, a simulator for multi-layer
            perceptrons that learn with his Resilient Propagation (RProp).
-2007-2010  Sascha Lange develops N++2 on the basis of n++ at the Machine
-           Learning Lab of the University of Freiburg, to train deep
-           autoencoder networks and to use them in real time. With its help
-           the first visual deep reinforcement learning control policies
-           were created. The present code base was started in April 2009.
+2007-2010  N++2 is developed by Sascha Lange on the basis of n++ at the
+           University of Osnabrueck, Institute of Cognitive Science, and the
+           University of Freiburg, to train deep autoencoder networks and to
+           use them in real time. With its help the first visual deep
+           reinforcement learning control policies were created. The present
+           code base was started in April 2009.
 2011       N++2 is published on GitHub under the BSD licence.
 2012-2014  Small fixes by Julian Schmid and Manuel Blum.
 2026       Modernization. First only what current compilers need (CMake 3.10
@@ -141,11 +142,8 @@ needs 53 epochs and 4.9 s and ends at 26 after 60 epochs.
 The latest (development) version of N++2 can be downloaded from GitHub:
 git clone https://github.com/salange/NPP2
 N++2 comes under the BSD licence. Feel free to use, modify and redistribute.
-For more information please visit us at our site 
-http://ml.informatik.uni-freiburg.de
-or contact us directly via Email: 
-Machine Learning Lab at University Freiburg: ml@informatik.uni-freiburg.de 
-Original developer and present maintainer: sascha77@googlemail.com
+For more information please contact the original author via Email:
+sascha77@googlemail.com
 
 The further development of n++2 will be an ongoing process open to the 
 public. We're open for any contributions and appreciate any help in improving
