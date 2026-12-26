@@ -13,7 +13,9 @@ History of N++2
 2026       Modernization. First only what current compilers need (CMake 3.10
            or newer, C++17). Then four changes that make the training 51 to
            63 times faster, each of them a switch. Then the update rule Adam,
-           ReLU units and Glorot's starting weights: see below.
+           ReLU units and Glorot's starting weights. Then convolution layers
+           with channels and a cross-entropy layer for whole batches. See
+           below.
 
 This is the modernized version. To use the original version, check out one
 of these two tags:
@@ -182,6 +184,114 @@ autoencoder keeps logistic units in its output layer:
 - These are single runs. On the depth net with Adam the four settings end
   between 29 and 37 mm after 30 epochs, in no clear order.
 
+Since December 2026 n++2 also has a convolution layer with channels, the
+ChannelConvolutionLayer: a layer of several maps of the same size, where
+every kernel spans all maps of the layer before. The ConvolutionLayer lays
+the outputs of several kernels side by side in one map, and the next layer's
+kernels run across them; it stays as it is.
+
+  net.addLayer(new FullyConnectedLayer::FullyConnectedLayerArguments(
+                 80, 60 * 3), true);     // input: 3 maps of 80 x 60 below
+                                         // each other
+  typedef ChannelConvolutionLayer::ChannelConvolutionLayerArguments Maps;
+  net.addLayer(new Maps(8, 5, 1, 3), true);   // 8 maps, 5 x 5 kernels, step
+                                              // 1, on 3 maps: 76 x 56
+  net.layers[1]->connectLayer(net.layers[0]);
+  net.addLayer(new Maps(16, 3, 2, 8), true);  // step 2 halves them: 37 x 27
+  net.layers[2]->connectLayer(net.layers[1]);
+  net.addLayer(new Maps(4, 1, 1, 16), true);  // 1 x 1 kernels: 16 maps
+                                              // become 4
+  net.layers[3]->connectLayer(net.layers[2]);
+
+- A kernel is only placed where it lies completely on the map, every step
+  units: maps of w columns give (w - kernel) / step + 1 columns. Steps
+  reduce the size of the maps, kernels of size 1 their number. There is no
+  pooling.
+- For decoders the layer is built "transposed": the same connections, used
+  from the small maps to the large ones. The ChannelConvolutionNetGenerator
+  builds autoencoders whose decoder mirrors the encoder:
+
+    ChannelConvolutionNetGenerator generator(80, 60, 1, threads);
+    generator.addConvolution(8, 5, 1);    // maps, kernel, step
+    generator.addConvolution(16, 3, 2);
+    generator.addHidden(256);             // fully connected, before the code
+    Net* net = generator.generateNet(32); // 32 units in the code layer
+
+  Such nets can be pretrained layer by layer with the DeepAutoEncoder.
+- The layer has no list of connections. It either loops over the rows of
+  the maps (NPP_LOOPS) or unfolds the inputs under all places of a kernel
+  into a matrix and calls one BLAS matrix product (NPP_MATRIX). Left alone
+  (NPP_AUTO) it takes the matrix product from 32 weights per kernel (maps
+  before times kernel size squared) and 8 maps on. The matrix product needs
+  that many values per place of a kernel as memory, for each thread.
+- All layers now apply their activation function to a whole layer in one
+  loop instead of through a pointer per unit. The values are the same.
+
+Two build options belong to it:
+
+  cmake -DNPP2_NATIVE=ON ..        compile with -O3 -march=native. The loops
+                                   get up to 4 times faster (see below), but
+                                   the library then only runs on processors
+                                   of that kind.
+  cmake -DNPP2_AUTO_MATRIX=OFF ..  NPP_AUTO always takes the loops. For the
+                                   reference BLAS, whose matrix product is
+                                   slower than the loops.
+
+Milliseconds for one pattern, forward and backward, one thread (kernels of
+5 x 5 on maps of 80 x 60 and 76 x 56, of 3 x 3 on maps of 37 x 27 and
+18 x 13):
+
+                               Connection  Loops  Loops   Matrix
+  Layer                        list        -O2    native  product
+  ---------------------------  ----------  -----  ------  -------
+  1 map to 1, 5 x 5            0.34        0.14   0.038   0.15
+  1 map to 8, 5 x 5            2.75        0.99   0.30    0.34
+  8 maps to 16, 5 x 5          -           12.9   2.90    2.33
+  8 maps to 16, 3 x 3, step 2  -           1.50   1.16    0.29
+  16 maps to 32, 3 x 3         -           4.54   1.61    0.68
+  32 maps to 64, 3 x 3         -           4.34   2.16    0.45
+  32 maps to 8, 1 x 1          -           0.092  0.042   0.024
+
+Seconds per epoch for autoencoders on 9722 grey images of 80 x 60 with 48
+threads, RProp on all patterns, built with -DNPP2_NATIVE=ON:
+
+  Net                                                     seconds
+  ------------------------------------------------------  -------
+  ConvolutionLayer, 1 kernel: 5 x 5 with steps 1, 2, 2    0.50
+  The same three layers as ChannelConvolutionLayer        0.069
+  8-16-32-8 maps (5 x 5, 3 x 3 step 2, 3 x 3 step 2,
+    1 x 1), 990 000 weights: loops                        2.05
+  The same, matrix product                                0.75
+  The same, chosen by the layers                          0.72
+  The same with ReLU units                                0.63
+
+- Measured on an AMD EPYC 9B45 with GCC 11.4 and OpenBLAS 0.3.20
+  (OPENBLAS_NUM_THREADS=1). Single runs; layers are the best of 30 passes,
+  epochs the median of 5.
+- GCC 11 does not vectorize at -O2, later versions do: with them the
+  difference between -O2 and native is smaller.
+- With the reference BLAS the matrix product is as slow as or up to 4 times
+  slower than the loops, and the net with 8-16-32-8 maps takes 2.1 s per
+  epoch either way.
+- PyTorch 2.14 needs 2.4 s for one pass over the same images through the
+  same net on that processor (24 threads, its default, batches of 128,
+  without the update) and 0.09 s on an RTX PRO 6000.
+
+Since December 2026 the MultimodalCrossEntropyOutputLayer takes several
+patterns at once: its matrix products are those of a fully connected layer.
+
+- For 128 patterns after 512 units, with OpenBLAS: 0.14 ms instead of 0.40
+  ms for 10 outputs, 8.1 ms instead of 32.9 ms for 1000. With the reference
+  BLAS nothing changes.
+- As the output layer of a net it calculates the error itself, from the net
+  inputs: the cross-entropy stays finite where an output rounds to zero.
+  Net::train and Net::test report this cross-entropy for such nets, whatever
+  error function they were given. They used to report the squared error
+  unless MultimodalCrossEntropy was passed.
+- Error functions have a method for a whole pattern
+  (ErrorFunction::pattern): one call per pattern instead of two per output.
+  Own error functions need not implement it.
+
 The latest (development) version of N++2 can be downloaded from GitHub:
 git clone https://github.com/salange/NPP2
 N++2 comes under the BSD licence. Feel free to use, modify and redistribute.
@@ -241,6 +351,8 @@ cmake fetches it):
 
 Add -DSANITIZE=ON to run them under the address and undefined-behavior
 sanitizers, which also report memory that was freed wrongly or never.
+The tests link the BLAS library "cblas", as the demos do. Where it has
+another name: -DNPP2_BLAS=<library>.
 
 
 Create API-documentation from sources:
