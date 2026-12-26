@@ -40,10 +40,12 @@
  *  Examplary usage:
  *
  *  > cd examples/carrera
- *  > ../../bin/ppmautoencode images.list 22 500    
+ *  > ../../bin/ppmautoencode images.list 22 1000
  *
- *  (to run the training for 500 epochs with 22 threads on the images in 
- *  images.list)
+ *  (to run the training for 1000 epochs with 22 threads on the images in 
+ *  images.list. After 1000 epochs the reconstructions show the car in every
+ *  image, also in those the net was not trained on. After 500 epochs it is
+ *  still missing in some, after 50 in nearly all.)
  */
 
 #include "npp2.h"
