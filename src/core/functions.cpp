@@ -250,3 +250,26 @@ void ErrorFunction::pattern(const FTYPE* output, const FTYPE* target, FTYPE* ded
     if (dedo) dedo[d] = deriv(output[d], target[d]);
   }
 }
+
+
+// the update of many weights at once. The qualified calls are not virtual.
+void UpdateFunction::updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count)
+{
+  for (int i=0; i < count; i++) {
+    (*this)(&weights[i], &deltas[i], &dEdw[i], &variables[i*numVariables]);
+  }
+}
+
+void RPROP::updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count)
+{
+  for (int i=0; i < count; i++) {
+    RPROP::operator()(&weights[i], &deltas[i], &dEdw[i], &variables[i*2]);
+  }
+}
+
+void ADAM::updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count)
+{
+  for (int i=0; i < count; i++) {
+    ADAM::operator()(&weights[i], &deltas[i], &dEdw[i], &variables[i*4]);
+  }
+}

@@ -35,12 +35,14 @@ struct Case {
   int out, kernel, step;     // maps of the layer, its kernels and their step
   bool transposed, shareBias;
   int product;
+  bool fields, border;       // receptive fields instead of shared weights; kernels over the edge of the maps
 };
 
 std::ostream& operator<<(std::ostream& out, const Case& c)
 {
   return out << c.channels << " maps of " << c.cols << "x" << c.rows << " to " << c.out << ", kernel " << c.kernel << ", step " << c.step
-             << (c.transposed ? ", transposed" : "") << (c.shareBias ? "" : ", bias per unit") << (c.product == NPP_MATRIX ? ", matrix" : ", loops");
+             << (c.transposed ? ", transposed" : "") << (c.shareBias ? "" : ", bias per unit") << (c.product == NPP_MATRIX ? ", matrix" : ", loops")
+             << (c.fields ? ", receptive fields" : "") << (c.border ? ", border" : "");
 }
 
 FTYPE randomValue(double range = 1.) { return (FTYPE)((2. * drand48() - 1.) * range); }
@@ -57,11 +59,12 @@ struct Pair {
   {
     net.addLayer(new FullArguments(c.cols, c.rows * c.channels), true);
     if (c.transposed) {  // large enough for every place, with a row and a column to spare that only get the bias
-      int cols = (c.cols - 1) * c.step + c.kernel + 1, rows = (c.rows - 1) * c.step + c.kernel + 1;
-      net.addLayer(new ConvolutionArguments(cols, rows, c.out, c.kernel, c.step, c.channels, true, c.shareBias, c.product), true);
+      int reach = c.kernel - (c.border ? 2 * (c.kernel / 2) : 0);
+      int cols = (c.cols - 1) * c.step + reach + 1, rows = (c.rows - 1) * c.step + reach + 1;
+      net.addLayer(new ConvolutionArguments(cols, rows, c.out, c.kernel, c.step, c.channels, true, c.shareBias, c.product, !c.fields, c.border), true);
     }
     else {
-      net.addLayer(new ConvolutionArguments(c.out, c.kernel, c.step, c.channels, c.shareBias, c.product), true);
+      net.addLayer(new ConvolutionArguments(c.out, c.kernel, c.step, c.channels, c.shareBias, c.product, !c.fields, c.border), true);
     }
     previous = net.layers[0];
     layer = static_cast<ChannelConvolutionLayer*>(net.layers[1]);
@@ -99,10 +102,13 @@ struct Expected {
     }
     for (int n = 0; n < g.narrowChannels; n++) for (int c = 0; c < g.wideChannels; c++)
       for (int ky = 0; ky < g.kernel; ky++) for (int kx = 0; kx < g.kernel; kx++) {
-        const double weight = p.layer->kernelWeight(n, c, ky, kx);
-        double& dWeight = dWeights[p.layer->numBiases + ((n * g.wideChannels + c) * g.kernel + ky) * g.kernel + kx];
+        const int kernel = ((n * g.wideChannels + c) * g.kernel + ky) * g.kernel + kx;
         for (int y = 0; y < g.narrowRows; y++) for (int x = 0; x < g.narrowCols; x++) {
-          int small = p.narrow(n, y, x), large = p.wide(c, y * g.step + ky, x * g.step + kx);
+          const int largeY = y * g.step + ky - g.pad, largeX = x * g.step + kx - g.pad;
+          if (largeY < 0 || largeY >= g.wideRows || largeX < 0 || largeX >= g.wideCols) continue;  // beyond the edge
+          const double weight = p.layer->kernelWeight(n, c, ky, kx, y, x);
+          double& dWeight = dWeights[p.layer->numBiases + (p.layer->shareWeights ? kernel : kernel * g.places() + y * g.narrowCols + x)];
+          int small = p.narrow(n, y, x), large = p.wide(c, largeY, largeX);
           if (!transposed) {  // from the large maps of the previous layer to the small ones of the layer
             netin[small] += weight * input[large];
             dWeight += derivative[small] * input[large];
@@ -143,6 +149,31 @@ const Case cases[] = {
   {5, 4, 3, 2, 3, 2, true, false, NPP_LOOPS},
   {5, 4, 3, 2, 3, 2, true, false, NPP_MATRIX},
   {6, 5, 2, 1, 1, 2, true, true, NPP_LOOPS},
+  // receptive fields: weights of their own at every place
+  {9, 7, 1, 1, 3, 1, false, true, NPP_LOOPS, true},
+  {12, 10, 3, 4, 5, 1, false, true, NPP_LOOPS, true},
+  {13, 11, 2, 3, 3, 2, false, false, NPP_LOOPS, true},
+  {14, 11, 2, 3, 3, 2, false, true, NPP_MATRIX, true},  // asked for a matrix product: there is none, loops it is
+  {8, 6, 4, 2, 1, 1, false, true, NPP_LOOPS, true},
+  {5, 4, 3, 2, 3, 1, true, true, NPP_LOOPS, true},
+  {5, 4, 3, 2, 3, 2, true, false, NPP_LOOPS, true},
+  // a border: kernels reach over the edge by half their size
+  {9, 7, 1, 1, 3, 1, false, true, NPP_LOOPS, false, true},
+  {9, 7, 1, 1, 3, 1, false, true, NPP_MATRIX, false, true},
+  {12, 10, 3, 4, 5, 1, false, true, NPP_LOOPS, false, true},
+  {12, 10, 3, 4, 5, 1, false, true, NPP_MATRIX, false, true},
+  {13, 11, 2, 3, 5, 2, false, false, NPP_LOOPS, false, true},
+  {13, 11, 2, 3, 5, 2, false, false, NPP_MATRIX, false, true},
+  {12, 10, 2, 3, 3, 2, false, true, NPP_LOOPS, false, true},
+  {3, 2, 1, 2, 5, 1, false, true, NPP_LOOPS, false, true},   // the kernel is larger than the map
+  {5, 4, 3, 2, 3, 1, true, true, NPP_LOOPS, false, true},
+  {5, 4, 3, 2, 3, 1, true, true, NPP_MATRIX, false, true},
+  {5, 4, 3, 2, 5, 2, true, false, NPP_LOOPS, false, true},
+  {5, 4, 3, 2, 5, 2, true, false, NPP_MATRIX, false, true},
+  // both
+  {12, 10, 3, 4, 5, 1, false, true, NPP_LOOPS, true, true},
+  {13, 11, 2, 3, 5, 2, false, false, NPP_LOOPS, true, true},
+  {5, 4, 3, 2, 3, 2, true, true, NPP_LOOPS, true, true},
 };
 
 class ChannelConvolution : public testing::TestWithParam<Case> {};

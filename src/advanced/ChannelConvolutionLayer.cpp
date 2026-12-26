@@ -39,11 +39,16 @@
 #include "npp2.h"
 #include "LayerRegistry.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
 
 #if  (defined(__APPLE_CPP__) || defined(__APPLE_CC__) || defined(__MACOS_CLASSIC__))
 #include <Accelerate/Accelerate.h>
@@ -72,17 +77,23 @@ static const bool AUTO_MAY_USE_MATRIX = true;
 #define NPP2_RESTRICT __restrict__
 
 
-ChannelConvolutionLayer::ChannelConvolutionLayerArguments::ChannelConvolutionLayerArguments(int channels, int kernelSize, int stepsize, int inputChannels, bool shareBias, int product)
-: BasicLayerArguments(0, 0), channels(channels), kernelSize(kernelSize), stepsize(stepsize), inputChannels(inputChannels), transposed(false), shareBias(shareBias), product(product)
+// a layer with at least this many weights is updated by several threads.
+// With 100,000 weights per layer the threads cost more than they bring
+// (measured: 0.126 s instead of 0.119 s per epoch with 48 threads).
+static const int THREADED_UPDATE_FROM_WEIGHTS = 1000000;
+
+
+ChannelConvolutionLayer::ChannelConvolutionLayerArguments::ChannelConvolutionLayerArguments(int channels, int kernelSize, int stepsize, int inputChannels, bool shareBias, int product, bool shareWeights, bool border)
+: BasicLayerArguments(0, 0), channels(channels), kernelSize(kernelSize), stepsize(stepsize), inputChannels(inputChannels), transposed(false), shareBias(shareBias), product(product), shareWeights(shareWeights), border(border)
 { identifer = "ChannelConvolutionLayer"; }
 
-ChannelConvolutionLayer::ChannelConvolutionLayerArguments::ChannelConvolutionLayerArguments(int mapCols, int mapRows, int channels, int kernelSize, int stepsize, int inputChannels, bool transposed, bool shareBias, int product)
-: BasicLayerArguments(mapCols, mapRows * channels), channels(channels), kernelSize(kernelSize), stepsize(stepsize), inputChannels(inputChannels), transposed(transposed), shareBias(shareBias), product(product)
+ChannelConvolutionLayer::ChannelConvolutionLayerArguments::ChannelConvolutionLayerArguments(int mapCols, int mapRows, int channels, int kernelSize, int stepsize, int inputChannels, bool transposed, bool shareBias, int product, bool shareWeights, bool border)
+: BasicLayerArguments(mapCols, mapRows * channels), channels(channels), kernelSize(kernelSize), stepsize(stepsize), inputChannels(inputChannels), transposed(transposed), shareBias(shareBias), product(product), shareWeights(shareWeights), border(border)
 { identifer = "ChannelConvolutionLayer"; }
 
 
 ChannelConvolutionLayer::ChannelConvolutionLayer()
-: BasicLayerType(0, 0, 0, 0, 0, 0), channels(1), mapRows(0), kernelSize(1), stepsize(1), inputChannels(1), transposed(false), shareBias(true), product(NPP_AUTO), useMatrix(false), numBiases(0)
+: BasicLayerType(0, 0, 0, 0, 0, 0), channels(1), mapRows(0), kernelSize(1), stepsize(1), inputChannels(1), transposed(false), shareBias(true), product(NPP_AUTO), shareWeights(true), border(false), useMatrix(false), numBiases(0)
 {
   identifer = "ChannelConvolutionLayer";
 }
@@ -115,8 +126,14 @@ void ChannelConvolutionLayer::setUp(const ChannelConvolutionLayerArguments* args
   transposed = args->transposed;
   shareBias = args->shareBias;
   product = args->product;
+  shareWeights = args->shareWeights;
+  border = args->border;
   if (channels < 1 || inputChannels < 1 || kernelSize < 1 || stepsize < 1) {
     cerr << "ERROR: A ChannelConvolutionLayer needs at least one map on both sides, and a kernel and a step of at least 1." << endl;
+    exit(1);
+  }
+  if (border && kernelSize % 2 == 0) {
+    cerr << "ERROR: With a border the kernel size of a ChannelConvolutionLayer must be odd." << endl;
     exit(1);
   }
   if (numUnits == 0) { // the size follows from the previous layer
@@ -134,12 +151,13 @@ void ChannelConvolutionLayer::setUp(const ChannelConvolutionLayerArguments* args
       exit(1);
     }
     int previousRows = previous->numRows / inputChannels;
-    if (kernelSize > previousRows || kernelSize > previous->numCols) {
+    int pad = border ? kernelSize / 2 : 0;
+    if (kernelSize > previousRows + 2*pad || kernelSize > previous->numCols + 2*pad) {
       cerr << "ERROR: Kernel at least in one dimension is bigger than the maps of the previous layer." << endl;
       exit(1);
     }
-    numCols = (previous->numCols - kernelSize) / stepsize + 1;
-    mapRows = (previousRows - kernelSize) / stepsize + 1;
+    numCols = (previous->numCols + 2*pad - kernelSize) / stepsize + 1;
+    mapRows = (previousRows + 2*pad - kernelSize) / stepsize + 1;
     numRows = mapRows * channels;
     numUnits = numCols * numRows;
     initLayer();
@@ -149,9 +167,13 @@ void ChannelConvolutionLayer::setUp(const ChannelConvolutionLayerArguments* args
   }
 }
 
-FTYPE& ChannelConvolutionLayer::kernelWeight(int narrowMap, int wideMap, int ky, int kx)
+FTYPE& ChannelConvolutionLayer::kernelWeight(int narrowMap, int wideMap, int ky, int kx, int y, int x)
 {
-  return weights[numBiases + ((narrowMap * geometry.wideChannels + wideMap) * kernelSize + ky) * kernelSize + kx];
+  size_t kernel = ((size_t)(narrowMap * geometry.wideChannels + wideMap) * kernelSize + ky) * kernelSize + kx;
+  if (shareWeights) {
+    return weights[numBiases + kernel];
+  }
+  return weights[numBiases + kernel * geometry.places() + y * geometry.narrowCols + x];
 }
 
 FTYPE& ChannelConvolutionLayer::bias(int unit)
@@ -161,7 +183,7 @@ FTYPE& ChannelConvolutionLayer::bias(int unit)
 
 LayerArguments* ChannelConvolutionLayer::getArguments() const
 {
-  return new ChannelConvolutionLayerArguments(numCols, mapRows, channels, kernelSize, stepsize, inputChannels, transposed, shareBias, product);
+  return new ChannelConvolutionLayerArguments(numCols, mapRows, channels, kernelSize, stepsize, inputChannels, transposed, shareBias, product, shareWeights, border);
 }
 
 
@@ -180,37 +202,45 @@ void ChannelConvolutionLayer::connectLayer(const BasicLayerType* previous)
   int previousRows = previous->numRows / inputChannels;
   geometry.kernel = kernelSize;
   geometry.step = stepsize;
+  geometry.pad = border ? kernelSize / 2 : 0;
+  const int reach = kernelSize - 2 * geometry.pad;  // what a kernel needs of the map itself
   if (!transposed) {
     geometry.wideCols = previous->numCols;   geometry.wideRows = previousRows;  geometry.wideChannels = inputChannels;
     geometry.narrowCols = numCols;           geometry.narrowRows = mapRows;     geometry.narrowChannels = channels;
-    if (kernelSize > geometry.wideCols || kernelSize > geometry.wideRows ||
-        numCols != (geometry.wideCols - kernelSize) / stepsize + 1 || mapRows != (geometry.wideRows - kernelSize) / stepsize + 1) {
+    if (reach > geometry.wideCols || reach > geometry.wideRows ||
+        numCols != (geometry.wideCols - reach) / stepsize + 1 || mapRows != (geometry.wideRows - reach) / stepsize + 1) {
       cerr << "ERROR: Maps of " << numCols << " x " << mapRows << " do not follow from maps of " << geometry.wideCols << " x " << geometry.wideRows
-           << " with a kernel of " << kernelSize << " and a step of " << stepsize << "." << endl;
+           << " with a kernel of " << kernelSize << (border ? " over the border" : "") << " and a step of " << stepsize << "." << endl;
       exit(1);
     }
   }
   else {
     geometry.wideCols = numCols;             geometry.wideRows = mapRows;       geometry.wideChannels = channels;
     geometry.narrowCols = previous->numCols; geometry.narrowRows = previousRows; geometry.narrowChannels = inputChannels;
-    if ((geometry.narrowCols - 1) * stepsize + kernelSize > numCols || (geometry.narrowRows - 1) * stepsize + kernelSize > mapRows) {
+    if ((geometry.narrowCols - 1) * stepsize + reach > numCols || (geometry.narrowRows - 1) * stepsize + reach > mapRows) {
       cerr << "ERROR: Transposed maps of " << numCols << " x " << mapRows << " are too small for maps of " << geometry.narrowCols << " x " << geometry.narrowRows
-           << " with a kernel of " << kernelSize << " and a step of " << stepsize << "." << endl;
+           << " with a kernel of " << kernelSize << (border ? " over the border" : "") << " and a step of " << stepsize << "." << endl;
       exit(1);
     }
   }
 
   numBiases = shareBias ? channels : numUnits;
-  numWeights = numBiases + geometry.narrowChannels * geometry.kernelWeights();
+  size_t kernels = (size_t)geometry.narrowChannels * geometry.kernelWeights() * (shareWeights ? 1 : geometry.places());
+  if (numBiases + kernels > (size_t)0x7fffffff) {
+    cerr << "ERROR: A ChannelConvolutionLayer cannot have more than 2^31 weights." << endl;
+    exit(1);
+  }
+  numWeights = numBiases + (int)kernels;
   if ((int)weights.size() != numWeights) {  // otherwise they were read or copied before
     weights.assign(numWeights, 0.);
   }
   delta.assign(numWeights, 0.);
   dEdw.assign((size_t)numWeights * (numCopies+1), 0.);  // n-copies, used by the n-threads to accumulate deriv. for patterns
 
-  useMatrix = product == NPP_MATRIX ||
-              (product == NPP_AUTO && AUTO_MAY_USE_MATRIX && 
-               geometry.kernelWeights() >= MATRIX_FROM_KERNEL_WEIGHTS && geometry.narrowChannels >= MATRIX_FROM_MAPS);
+  useMatrix = shareWeights &&
+              (product == NPP_MATRIX ||
+               (product == NPP_AUTO && AUTO_MAY_USE_MATRIX &&
+                geometry.kernelWeights() >= MATRIX_FROM_KERNEL_WEIGHTS && geometry.narrowChannels >= MATRIX_FROM_MAPS));
   if (useMatrix) {
     unfolded.assign((size_t)geometry.kernelWeights() * geometry.places() * (numCopies+1), 0.);
   }
@@ -233,7 +263,7 @@ void ChannelConvolutionLayer::setUpdateFunction(const UpdateFunction* updateFunc
   if (weights.size()) {
     int numVariables = this->updateFunction->getNumVariables();
     variables.resize(weights.size() * numVariables);
-    for (unsigned int i=0; i < weights.size(); i++) {
+    for (size_t i=0; i < weights.size(); i++) {
       this->updateFunction->initVariables(&variables[i*numVariables]);
     }
   }
@@ -280,10 +310,23 @@ void ChannelConvolutionLayer::copyWeights(const BasicLayerType* layer)
 #pragma mark Sums over the connections, with loops
 #endif
 
-// All three walk the maps row by row: for one weight of a kernel, a row of
+// All of them walk the maps row by row: for one weight of a kernel, a row of
 // the narrow side and the row of the wide side under it are two plain arrays
 // (with a stride on the wide side, if the step is larger than 1). These inner
 // loops are what the compiler vectorizes.
+//
+// With a border a kernel reaches over the edge of the wide map. Then, for
+// one weight of the kernel, only a part of the row has a unit under it:
+
+// the columns x from first up to end for which x * step + k - pad is a column
+// of a map of the given width. The same for rows.
+static inline void under(int k, int step, int pad, int width, int count, int& first, int& end)
+{
+  first = pad > k ? (pad - k + step - 1) / step : 0;
+  int last = width - 1 + pad - k;  // the largest x * step that still lies on the map
+  end = last < 0 ? 0 : std::min(count, last / step + 1);
+  if (first > end) first = end;
+}
 
 void ChannelConvolutionLayer::gatherLoops(const Geometry& g, const FTYPE* kernels, const FTYPE* wide, FTYPE* narrow)
 {
@@ -293,16 +336,20 @@ void ChannelConvolutionLayer::gatherLoops(const Geometry& g, const FTYPE* kernel
       FTYPE* NPP2_RESTRICT to = narrow + (size_t)(n * g.narrowRows + y) * columns;
       for (int c=0; c < g.wideChannels; c++) {
         for (int ky=0; ky < k; ky++) {
-          const FTYPE* row = wide + (size_t)(c * g.wideRows + y * s + ky) * g.wideCols;
+          const int wideRow = y * s + ky - g.pad;
+          if (wideRow < 0 || wideRow >= g.wideRows) continue;
+          const FTYPE* row = wide + (size_t)(c * g.wideRows + wideRow) * g.wideCols;
           const FTYPE* kernelRow = kernels + ((size_t)(n * g.wideChannels + c) * k + ky) * k;
           for (int kx=0; kx < k; kx++) {
+            int first, end;
+            under(kx, s, g.pad, g.wideCols, columns, first, end);
             const FTYPE weight = kernelRow[kx];
-            const FTYPE* NPP2_RESTRICT from = row + kx;
+            const FTYPE* NPP2_RESTRICT from = row + kx - g.pad;
             if (s == 1) {
-              for (int x=0; x < columns; x++) to[x] += weight * from[x];
+              for (int x=first; x < end; x++) to[x] += weight * from[x];
             }
             else {
-              for (int x=0; x < columns; x++) to[x] += weight * from[x * s];
+              for (int x=first; x < end; x++) to[x] += weight * from[x * s];
             }
           }
         }
@@ -319,16 +366,20 @@ void ChannelConvolutionLayer::scatterLoops(const Geometry& g, const FTYPE* kerne
       const FTYPE* NPP2_RESTRICT from = narrow + (size_t)(n * g.narrowRows + y) * columns;
       for (int c=0; c < g.wideChannels; c++) {
         for (int ky=0; ky < k; ky++) {
-          FTYPE* row = wide + (size_t)(c * g.wideRows + y * s + ky) * g.wideCols;
+          const int wideRow = y * s + ky - g.pad;
+          if (wideRow < 0 || wideRow >= g.wideRows) continue;
+          FTYPE* row = wide + (size_t)(c * g.wideRows + wideRow) * g.wideCols;
           const FTYPE* kernelRow = kernels + ((size_t)(n * g.wideChannels + c) * k + ky) * k;
           for (int kx=0; kx < k; kx++) {
+            int first, end;
+            under(kx, s, g.pad, g.wideCols, columns, first, end);
             const FTYPE weight = kernelRow[kx];
-            FTYPE* NPP2_RESTRICT to = row + kx;
+            FTYPE* NPP2_RESTRICT to = row + kx - g.pad;
             if (s == 1) {
-              for (int x=0; x < columns; x++) to[x] += weight * from[x];
+              for (int x=first; x < end; x++) to[x] += weight * from[x];
             }
             else {
-              for (int x=0; x < columns; x++) to[x * s] += weight * from[x];
+              for (int x=first; x < end; x++) to[x * s] += weight * from[x];
             }
           }
         }
@@ -359,18 +410,132 @@ void ChannelConvolutionLayer::gradientLoops(const Geometry& g, const FTYPE* narr
     for (int c=0; c < g.wideChannels; c++) {
       for (int ky=0; ky < k; ky++) {
         for (int kx=0; kx < k; kx++) {
+          int first, end;
+          under(kx, s, g.pad, g.wideCols, columns, first, end);
           FTYPE sum = 0;
           for (int y=0; y < g.narrowRows; y++) {
+            const int wideRow = y * s + ky - g.pad;
+            if (wideRow < 0 || wideRow >= g.wideRows) continue;
             const FTYPE* a = narrow + (size_t)(n * g.narrowRows + y) * columns;
-            const FTYPE* b = wide + (size_t)(c * g.wideRows + y * s + ky) * g.wideCols + kx;
+            const FTYPE* b = wide + (size_t)(c * g.wideRows + wideRow) * g.wideCols + kx - g.pad;
             if (s == 1) {
-              sum += rowProduct(a, b, columns);
+              sum += rowProduct(a + first, b + first, end - first);
             }
             else {
-              for (int x=0; x < columns; x++) sum += a[x] * b[x * s];
+              for (int x=first; x < end; x++) sum += a[x] * b[x * s];
             }
           }
           dKernels[((size_t)(n * g.wideChannels + c) * k + ky) * k + kx] += sum;
+        }
+      }
+    }
+  }
+}
+
+
+#ifdef __APPLE__
+#pragma mark -
+#pragma mark Receptive fields: weights of their own at every place
+#endif
+
+// Where a kernel has one weight, a layer of receptive fields has a map of
+// weights: one for every place. So the row of weights takes the place of the
+// single weight in the loops above, and all three loops are of the same kind.
+//
+// The order of the loops is made for the cache: for one row of a map of the
+// narrow side, all patterns are done before the next row. That row needs
+// only kernel * kernel rows of weights per map of the wide side, which stay
+// in the cache while one pattern after the other uses them, and of every
+// pattern only the few rows under the kernel. One pattern after the other
+// through the whole layer would fetch all its weights again for each.
+
+void ChannelConvolutionLayer::gatherFields(const Geometry& g, const FTYPE* fields, const FTYPE* wide, size_t wideStride, FTYPE* narrow, size_t narrowStride, int patterns)
+{
+  const int k = g.kernel, s = g.step, columns = g.narrowCols, places = g.places();
+  for (int n=0; n < g.narrowChannels; n++) {
+    for (int y=0; y < g.narrowRows; y++) {
+      for (int p=0; p < patterns; p++) {
+        FTYPE* NPP2_RESTRICT to = narrow + p * narrowStride + (size_t)(n * g.narrowRows + y) * columns;
+        for (int c=0; c < g.wideChannels; c++) {
+          for (int ky=0; ky < k; ky++) {
+            const int wideRow = y * s + ky - g.pad;
+            if (wideRow < 0 || wideRow >= g.wideRows) continue;
+            const FTYPE* row = wide + p * wideStride + (size_t)(c * g.wideRows + wideRow) * g.wideCols - g.pad;
+            for (int kx=0; kx < k; kx++) {
+              int first, end;
+              under(kx, s, g.pad, g.wideCols, columns, first, end);
+              const FTYPE* NPP2_RESTRICT weight = fields + (((size_t)(n * g.wideChannels + c) * k + ky) * k + kx) * places + (size_t)y * columns;
+              const FTYPE* NPP2_RESTRICT from = row + kx;
+              if (s == 1) {
+                for (int x=first; x < end; x++) to[x] += weight[x] * from[x];
+              }
+              else {
+                for (int x=first; x < end; x++) to[x] += weight[x] * from[x * s];
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+void ChannelConvolutionLayer::scatterFields(const Geometry& g, const FTYPE* fields, const FTYPE* narrow, size_t narrowStride, FTYPE* wide, size_t wideStride, int patterns)
+{
+  const int k = g.kernel, s = g.step, columns = g.narrowCols, places = g.places();
+  for (int n=0; n < g.narrowChannels; n++) {
+    for (int y=0; y < g.narrowRows; y++) {
+      for (int p=0; p < patterns; p++) {
+        const FTYPE* NPP2_RESTRICT from = narrow + p * narrowStride + (size_t)(n * g.narrowRows + y) * columns;
+        for (int c=0; c < g.wideChannels; c++) {
+          for (int ky=0; ky < k; ky++) {
+            const int wideRow = y * s + ky - g.pad;
+            if (wideRow < 0 || wideRow >= g.wideRows) continue;
+            FTYPE* row = wide + p * wideStride + (size_t)(c * g.wideRows + wideRow) * g.wideCols - g.pad;
+            for (int kx=0; kx < k; kx++) {
+              int first, end;
+              under(kx, s, g.pad, g.wideCols, columns, first, end);
+              const FTYPE* NPP2_RESTRICT weight = fields + (((size_t)(n * g.wideChannels + c) * k + ky) * k + kx) * places + (size_t)y * columns;
+              FTYPE* NPP2_RESTRICT to = row + kx;
+              if (s == 1) {
+                for (int x=first; x < end; x++) to[x] += weight[x] * from[x];
+              }
+              else {
+                for (int x=first; x < end; x++) to[x * s] += weight[x] * from[x];
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+void ChannelConvolutionLayer::gradientFields(const Geometry& g, const FTYPE* narrow, size_t narrowStride, const FTYPE* wide, size_t wideStride, FTYPE* dFields, int patterns)
+{
+  const int k = g.kernel, s = g.step, columns = g.narrowCols, places = g.places();
+  for (int n=0; n < g.narrowChannels; n++) {
+    for (int y=0; y < g.narrowRows; y++) {
+      for (int p=0; p < patterns; p++) {
+        const FTYPE* NPP2_RESTRICT a = narrow + p * narrowStride + (size_t)(n * g.narrowRows + y) * columns;
+        for (int c=0; c < g.wideChannels; c++) {
+          for (int ky=0; ky < k; ky++) {
+            const int wideRow = y * s + ky - g.pad;
+            if (wideRow < 0 || wideRow >= g.wideRows) continue;
+            const FTYPE* row = wide + p * wideStride + (size_t)(c * g.wideRows + wideRow) * g.wideCols - g.pad;
+            for (int kx=0; kx < k; kx++) {
+              int first, end;
+              under(kx, s, g.pad, g.wideCols, columns, first, end);
+              FTYPE* NPP2_RESTRICT dWeight = dFields + (((size_t)(n * g.wideChannels + c) * k + ky) * k + kx) * places + (size_t)y * columns;
+              const FTYPE* NPP2_RESTRICT b = row + kx;
+              if (s == 1) {
+                for (int x=first; x < end; x++) dWeight[x] += a[x] * b[x];
+              }
+              else {
+                for (int x=first; x < end; x++) dWeight[x] += a[x] * b[x * s];
+              }
+            }
+          }
         }
       }
     }
@@ -386,6 +551,7 @@ void ChannelConvolutionLayer::gradientLoops(const Geometry& g, const FTYPE* narr
 // The unfolded matrix has a row for each weight of a kernel (map of the wide
 // side, ky, kx) and a column for each place of the kernel (y, x). Then the
 // maps of the narrow side, one row per map, are kernels times this matrix.
+// Where a kernel reaches over the edge of the map, the matrix has a zero.
 
 void ChannelConvolutionLayer::unfold(const Geometry& g, const FTYPE* wide, FTYPE* matrix)
 {
@@ -393,15 +559,24 @@ void ChannelConvolutionLayer::unfold(const Geometry& g, const FTYPE* wide, FTYPE
   for (int c=0; c < g.wideChannels; c++) {
     for (int ky=0; ky < k; ky++) {
       for (int kx=0; kx < k; kx++) {
+        int first, end;
+        under(kx, s, g.pad, g.wideCols, columns, first, end);
         FTYPE* to = matrix + (size_t)((c * k + ky) * k + kx) * places;
         for (int y=0; y < g.narrowRows; y++, to += columns) {
-          const FTYPE* from = wide + (size_t)(c * g.wideRows + y * s + ky) * g.wideCols + kx;
+          const int wideRow = y * s + ky - g.pad;
+          if (wideRow < 0 || wideRow >= g.wideRows) {
+            memset(to, 0, sizeof(FTYPE) * columns);
+            continue;
+          }
+          const FTYPE* from = wide + (size_t)(c * g.wideRows + wideRow) * g.wideCols + kx - g.pad;
+          for (int x=0; x < first; x++) to[x] = 0;
           if (s == 1) {
-            memcpy(to, from, sizeof(FTYPE) * columns);
+            if (end > first) memcpy(to + first, from + first, sizeof(FTYPE) * (end - first));
           }
           else {
-            for (int x=0; x < columns; x++) to[x] = from[x * s];
+            for (int x=first; x < end; x++) to[x] = from[x * s];
           }
+          for (int x=end; x < columns; x++) to[x] = 0;
         }
       }
     }
@@ -414,10 +589,14 @@ void ChannelConvolutionLayer::fold(const Geometry& g, const FTYPE* matrix, FTYPE
   for (int c=0; c < g.wideChannels; c++) {
     for (int ky=0; ky < k; ky++) {
       for (int kx=0; kx < k; kx++) {
+        int first, end;
+        under(kx, s, g.pad, g.wideCols, columns, first, end);
         const FTYPE* NPP2_RESTRICT from = matrix + (size_t)((c * k + ky) * k + kx) * places;
         for (int y=0; y < g.narrowRows; y++, from += columns) {
-          FTYPE* NPP2_RESTRICT to = wide + (size_t)(c * g.wideRows + y * s + ky) * g.wideCols + kx;
-          for (int x=0; x < columns; x++) to[x * s] += from[x];
+          const int wideRow = y * s + ky - g.pad;
+          if (wideRow < 0 || wideRow >= g.wideRows) continue;
+          FTYPE* NPP2_RESTRICT to = wide + (size_t)(c * g.wideRows + wideRow) * g.wideCols + kx - g.pad;
+          for (int x=first; x < end; x++) to[x * s] += from[x];
         }
       }
     }
@@ -483,79 +662,116 @@ void ChannelConvolutionLayer::biasGradient(const FTYPE* dEdnetRow, FTYPE* dBiase
 void ChannelConvolutionLayer::forwardPass(FTYPE *input, int copy, int rows)
 {
   const int previousUnits = net->layers[layerId-1]->numUnits;
+  const size_t previousStride = previousUnits + 1, stride = numUnits + 1;
   const FTYPE* kernels = &weights[numBiases];
-  FTYPE* room = useMatrix ? &unfolded[(size_t)geometry.kernelWeights() * geometry.places() * copy] : 0;
+  const FTYPE* in = input + 1;  // skip the bias unit
+  FTYPE* netins = &netin[copyPos(copy) + 1];
+  FTYPE* outs = &out[copyPos(copy) + 1];
 
-  for (int r=0; r < rows; r++) { // one pattern after the other
-    const FTYPE* in = input + (size_t)r * (previousUnits+1) + 1;  // skip the bias unit
-    int pos = copyPos(copy) + r*(numUnits+1);
-    FTYPE* netinRow = &netin[pos+1];
-
-    addBiases(netinRow);
-    if (!transposed) {  // the previous layer is the wide side
-      if (useMatrix) {
-        unfold(geometry, in, room);
-        gatherMatrix(geometry, kernels, room, netinRow);
+  for (int r=0; r < rows; r++) {
+    addBiases(netins + r * stride);
+  }
+  if (!shareWeights) {  // receptive fields: all patterns at once
+    if (!transposed) {
+      gatherFields(geometry, kernels, in, previousStride, netins, stride, rows);
+    }
+    else {
+      scatterFields(geometry, kernels, in, previousStride, netins, stride, rows);
+    }
+  }
+  else {                // shared weights: one pattern after the other
+    FTYPE* room = useMatrix ? &unfolded[(size_t)geometry.kernelWeights() * geometry.places() * copy] : 0;
+    for (int r=0; r < rows; r++) {
+      const FTYPE* inRow = in + r * previousStride;
+      FTYPE* netinRow = netins + r * stride;
+      if (!transposed) {  // the previous layer is the wide side
+        if (useMatrix) {
+          unfold(geometry, inRow, room);
+          gatherMatrix(geometry, kernels, room, netinRow);
+        }
+        else {
+          gatherLoops(geometry, kernels, inRow, netinRow);
+        }
       }
-      else {
-        gatherLoops(geometry, kernels, in, netinRow);
+      else {              // this layer is the wide side
+        if (useMatrix) {
+          scatterMatrix(geometry, kernels, inRow, room, netinRow);
+        }
+        else {
+          scatterLoops(geometry, kernels, inRow, netinRow);
+        }
       }
     }
-    else {              // this layer is the wide side
-      if (useMatrix) {
-        scatterMatrix(geometry, kernels, in, room, netinRow);
-      }
-      else {
-        scatterLoops(geometry, kernels, in, netinRow);
-      }
-    }
-    activate(netinRow, &out[pos+1], numUnits);
+  }
+  for (int r=0; r < rows; r++) {
+    activate(netins + r * stride, outs + r * stride, numUnits);
   }
 }
 
 void ChannelConvolutionLayer::backwardPass(FTYPE *dedout, int copy, int rows)
 {
-  for (int r=0; r < rows; r++) { // one pattern after the other
-    int pos = copyPos(copy) + r*(numUnits+1);
-    derive(&dEdo[pos+1], &out[pos+1], &netin[pos+1], &dEdnet[pos+1], numUnits);
-
-    if (getLayerType() == INPUT_LAYER) {
-      if (dedout) memcpy(dedout + r*(numUnits+1), &(dEdnet[pos+1]), sizeof (FTYPE) * numUnits);
-      continue; // ready. Otherwise calc derivs for weights and output of previous layer.
+  const size_t stride = numUnits + 1;
+  const int pos = copyPos(copy);
+  for (int r=0; r < rows; r++) {
+    int p = pos + r * (numUnits+1);
+    derive(&dEdo[p+1], &out[p+1], &netin[p+1], &dEdnet[p+1], numUnits);
+    if (getLayerType() == INPUT_LAYER && dedout) {
+      memcpy(dedout + r*(numUnits+1), &(dEdnet[p+1]), sizeof (FTYPE) * numUnits);
     }
+  }
+  if (getLayerType() == INPUT_LAYER) {
+    return; // ready. Otherwise calc derivs for weights and output of previous layer.
+  }
 
-    const BasicLayerType* previous = net->layers[layerId-1];
-    const int previousUnits = previous->numUnits;
-    const FTYPE* previousOut = &previous->out[previous->copyPos(copy) + (size_t)r*(previousUnits+1) + 1];
-    const FTYPE* kernels = &weights[numBiases];
-    const FTYPE* own = &dEdnet[pos+1];
-    FTYPE* dWeights = &dEdw[(size_t)numWeights * copy];  // sum up in copy-th copy of dEdw
-    FTYPE* dKernels = dWeights + numBiases;
-    FTYPE* room = useMatrix ? &unfolded[(size_t)geometry.kernelWeights() * geometry.places() * copy] : 0;
-    FTYPE* dedoutRow = dedout ? dedout + (size_t)r*(previousUnits+1) : 0;
-    if (dedoutRow) memset(dedoutRow, 0, sizeof(FTYPE) * previousUnits);
+  const BasicLayerType* previous = net->layers[layerId-1];
+  const int previousUnits = previous->numUnits;
+  const size_t previousStride = previousUnits + 1;
+  const FTYPE* previousOut = &previous->out[previous->copyPos(copy) + 1];
+  const FTYPE* kernels = &weights[numBiases];
+  const FTYPE* own = &dEdnet[pos + 1];
+  FTYPE* dWeights = &dEdw[(size_t)numWeights * copy];  // sum up in copy-th copy of dEdw
+  FTYPE* dKernels = dWeights + numBiases;
 
-    biasGradient(own, dWeights);
+  for (int r=0; r < rows; r++) {
+    biasGradient(own + r * stride, dWeights);
+    if (dedout) memset(dedout + r * previousStride, 0, sizeof(FTYPE) * previousUnits);
+  }
+  if (!shareWeights) {  // receptive fields: all patterns at once
+    if (!transposed) {  // this layer is the narrow side
+      gradientFields(geometry, own, stride, previousOut, previousStride, dKernels, rows);
+      if (dedout) scatterFields(geometry, kernels, own, stride, dedout, previousStride, rows);
+    }
+    else {              // this layer is the wide side
+      gradientFields(geometry, previousOut, previousStride, own, stride, dKernels, rows);
+      if (dedout) gatherFields(geometry, kernels, own, stride, dedout, previousStride, rows);
+    }
+    return;
+  }
+  FTYPE* room = useMatrix ? &unfolded[(size_t)geometry.kernelWeights() * geometry.places() * copy] : 0;
+  for (int r=0; r < rows; r++) { // shared weights: one pattern after the other
+    const FTYPE* ownRow = own + r * stride;
+    const FTYPE* previousRow = previousOut + r * previousStride;
+    FTYPE* dedoutRow = dedout ? dedout + r * previousStride : 0;
     if (!transposed) {  // this layer is the narrow side
       if (useMatrix) {
-        unfold(geometry, previousOut, room);
-        gradientMatrix(geometry, own, room, dKernels);
-        if (dedoutRow) scatterMatrix(geometry, kernels, own, room, dedoutRow);
+        unfold(geometry, previousRow, room);
+        gradientMatrix(geometry, ownRow, room, dKernels);
+        if (dedoutRow) scatterMatrix(geometry, kernels, ownRow, room, dedoutRow);
       }
       else {
-        gradientLoops(geometry, own, previousOut, dKernels);
-        if (dedoutRow) scatterLoops(geometry, kernels, own, dedoutRow);
+        gradientLoops(geometry, ownRow, previousRow, dKernels);
+        if (dedoutRow) scatterLoops(geometry, kernels, ownRow, dedoutRow);
       }
     }
     else {              // this layer is the wide side
       if (useMatrix) {
-        unfold(geometry, own, room);
-        gradientMatrix(geometry, previousOut, room, dKernels);
+        unfold(geometry, ownRow, room);
+        gradientMatrix(geometry, previousRow, room, dKernels);
         if (dedoutRow) gatherMatrix(geometry, kernels, room, dedoutRow);
       }
       else {
-        gradientLoops(geometry, previousOut, own, dKernels);
-        if (dedoutRow) gatherLoops(geometry, kernels, own, dedoutRow);
+        gradientLoops(geometry, previousRow, ownRow, dKernels);
+        if (dedoutRow) gatherLoops(geometry, kernels, ownRow, dedoutRow);
       }
     }
   }
@@ -567,16 +783,32 @@ void ChannelConvolutionLayer::updateWeights(int numThreads)
     cerr << "Layer " << layerId << " not correctly initialized." << endl;
     exit(1);
   }
+  // layers of receptive fields have a weight per connection: there each
+  // thread sums the derivatives and updates the weights of its share
+  if (numThreads > 1 && net->threadedUpdate && numWeights >= THREADED_UPDATE_FROM_WEIGHTS) {
+    vector<thread> threads;
+    for (int i=0; i < numThreads; i++) {
+      threads.emplace_back(&ChannelConvolutionLayer::updatePart, this, (int)((long)numWeights*i/numThreads), (int)((long)numWeights*(i+1)/numThreads), numThreads);
+    }
+    for (int i=0; i < numThreads; i++) {
+      threads[i].join();
+    }
+    return;
+  }
+  updatePart(0, numWeights, numThreads);
+}
+
+void ChannelConvolutionLayer::updatePart(int first, int end, int numThreads)
+{
+  const int count = end - first;
   if (numThreads > 1) {
     for (int i=1; i <= numThreads; i++) {
-      CBLAS(axpy)(numWeights, 1., &dEdw[(size_t)numWeights*i], 1, &dEdw[0], 1); // sum the partial sums of the derivatives
-      CBLAS(scal)(numWeights, 0., &dEdw[(size_t)numWeights*i], 1);              // and set the copies back to zero (for the next iteration)
+      CBLAS(axpy)(count, 1., &dEdw[(size_t)numWeights*i + first], 1, &dEdw[first], 1); // sum the partial sums of the derivatives
+      CBLAS(scal)(count, 0., &dEdw[(size_t)numWeights*i + first], 1);                  // and set the copies back to zero (for the next iteration)
     }
   }
-  int numVariables = updateFunction->getNumVariables();
-  for (int pos=0; pos < numWeights; pos++) {
-    (*updateFunction) (&weights[pos], &delta[pos], &dEdw[pos], &variables[pos*numVariables]);
-  }
+  const int numVariables = updateFunction->getNumVariables();
+  updateFunction->updateMany(&weights[first], &delta[first], &dEdw[first], &variables[(size_t)first*numVariables], count);
 }
 
 
@@ -589,10 +821,11 @@ void ChannelConvolutionLayer::writeToStream(std::ostream& out) const
 {
   BasicLayerType::writeToStream(out);
   out << channels << " " << kernelSize << " " << stepsize << " " << inputChannels << " "
-      << (transposed ? 1 : 0) << " " << (shareBias ? 1 : 0) << " " << product << endl;
+      << (transposed ? 1 : 0) << " " << (shareBias ? 1 : 0) << " " << product << " "
+      << (shareWeights ? 1 : 0) << " " << (border ? 1 : 0) << endl;
   if (getLayerType() == INPUT_LAYER) return; // no weights in input layer.
   out << weights.size() << endl;
-  for (unsigned int i=0; i < weights.size(); i++) {
+  for (size_t i=0; i < weights.size(); i++) {
     out << weights[i] << " ";
   }
   out << endl;
@@ -601,10 +834,27 @@ void ChannelConvolutionLayer::writeToStream(std::ostream& out) const
 void ChannelConvolutionLayer::readFromStream(std::istream& in)
 {
   BasicLayerType::readFromStream(in);
-  int isTransposed, sharesBias;
-  in >> channels >> kernelSize >> stepsize >> inputChannels >> isTransposed >> sharesBias >> product;
-  transposed = isTransposed != 0;
-  shareBias = sharesBias != 0;
+  // the line of this layer: seven numbers in files written before the layer
+  // had receptive fields and a border, nine since
+  string line;
+  while (getline(in, line) && line.find_first_not_of(" \t\r") == string::npos) {}
+  istringstream fields(line);
+  vector<int> values;
+  int value;
+  while (fields >> value) values.push_back(value);
+  if (values.size() != 7 && values.size() != 9) {
+    cerr << "ERROR: Expected seven or nine numbers describing a ChannelConvolutionLayer, found " << values.size() << "." << endl;
+    exit(1);
+  }
+  channels = values[0];
+  kernelSize = values[1];
+  stepsize = values[2];
+  inputChannels = values[3];
+  transposed = values[4] != 0;
+  shareBias = values[5] != 0;
+  product = values[6];
+  shareWeights = values.size() > 7 ? values[7] != 0 : true;
+  border = values.size() > 8 ? values[8] != 0 : false;
   if (channels < 1 || numRows % channels != 0) {
     cerr << "ERROR: The " << numRows << " rows of the layer are not " << channels << " maps of the same size." << endl;
     exit(1);
@@ -624,4 +874,4 @@ void ChannelConvolutionLayer::readFromStream(std::istream& in)
   }
 }
 
-REGISTER_LAYERTYPE(ChannelConvolutionLayer, "Convolution layer with channels: kernels span all maps of the previous layer. Loops or a matrix product instead of a list of connections. Also transposed, for decoders.")
+REGISTER_LAYERTYPE(ChannelConvolutionLayer, "Convolution layer with channels: kernels span all maps of the previous layer. Loops or a matrix product instead of a list of connections. Also with receptive fields instead of shared weights, and transposed, for decoders.")

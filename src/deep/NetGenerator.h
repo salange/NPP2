@@ -107,7 +107,22 @@ namespace NPP2 {
      * results. */
     virtual Net* generateNet(int targetDim, int minSecondLast) const;
     
+    /** Since December 2026 the generator builds its nets of 
+     * ChannelConvolutionLayers, which calculate the same connections several
+     * times faster. Set this to true to get the ConvolutionLayers and 
+     * InvertedLayers it built before. With one kernel and sizes that the 
+     * steps divide, both nets are the same up to rounding. They differ
+     * - with several kernels: their outputs are maps of their own now, and
+     *   the kernels of the next layer span all of them. Before they lay side
+     *   by side in one map, and the next kernels ran across them.
+     * - where a step does not divide the size of a map: the ConvolutionLayer
+     *   adds a kernel at the far edge, the ChannelConvolutionLayer does not.
+     * Nets of the new layers are saved as such and need this version of 
+     * n++2 to be loaded. */
+    bool useListLayers;
+    
   protected:
+    Net* generateChannelNet(int targetDim, int minSecondLast) const; ///< the net of ChannelConvolutionLayers
     int width;           
     int height;
     int numCopies;
@@ -146,6 +161,8 @@ namespace NPP2 {
     int output;       ///< activation function of the output layer: NPP_LOGISTIC (default, for inputs in 0..1) or NPP_LINEAR
     bool shareBias;   ///< one bias per map (default) or one per unit
     int product;      ///< how the convolution layers calculate: NPP_AUTO (default), NPP_LOOPS or NPP_MATRIX
+    bool shareWeights;///< convolution layers (default) or, with false, layers of receptive fields
+    bool border;      ///< kernels reach over the edge of the maps by half their size: steps of 1 then keep the size of the maps
     
     /** generates a net with the given number of units in the code layer. The
      * weights are initialized after Glorot. */

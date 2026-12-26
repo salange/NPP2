@@ -117,6 +117,11 @@ namespace NPP2 {
      * attached to each weight for storing internal intermediate results and 
      * values (e.g. in order to realize a momentum term for each weight). */
     virtual void operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variables)=0;
+    /** the same for count weights that lie one after the other, with their
+     * deltas, derivatives and variables: one call instead of one per weight.
+     * RProp and Adam implement it without further virtual calls. The default
+     * calls operator() for each weight. */
+    virtual void updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count);
     /** set the parameter vector (semantics depend on particular implementation. */
     virtual void setParameters(const FTYPE* params)=0;
     /** get the parameter vector */
@@ -140,6 +145,7 @@ namespace NPP2 {
   class RPROP : public UpdateFunction {
   public:
     virtual void operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variables);
+    virtual void updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count);
     virtual void setParameters(const FTYPE* params);
     virtual void getParameters(FTYPE* params) const;
     virtual void initVariables(FTYPE* variables) const;
@@ -162,6 +168,7 @@ namespace NPP2 {
   class ADAM : public UpdateFunction {
   public:
     virtual void operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variables);
+    virtual void updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count);
     virtual void setParameters(const FTYPE* params);
     virtual void getParameters(FTYPE* params) const;
     virtual void initVariables(FTYPE* variables) const;

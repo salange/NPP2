@@ -53,7 +53,7 @@ using namespace std;
 using namespace NPP2;
 
 ConvolutionNetGenerator::ConvolutionNetGenerator(int width, int height, int numCopies, int fieldWidth, bool shareWeights, int numKernels, double reductionBase, bool shareBias, bool overlapping, int numReceptLayers) :
-  width(width), height(height), numCopies(numCopies), fieldWidth(fieldWidth), shareWeights(shareWeights), numKernels(numKernels), reductionBase(reductionBase), shareBias(shareBias), overlapping(overlapping), numReceptLayers(numReceptLayers)
+  useListLayers(false), width(width), height(height), numCopies(numCopies), fieldWidth(fieldWidth), shareWeights(shareWeights), numKernels(numKernels), reductionBase(reductionBase), shareBias(shareBias), overlapping(overlapping), numReceptLayers(numReceptLayers)
 {
   assert(reductionBase > 1.);
   assert(width > 0 && height > 0);
@@ -73,6 +73,10 @@ Net* ConvolutionNetGenerator::generateNet(int targetDim, int secondLast) const
   //     firstHidden = targetDim * 2^n 
   // <=> firstHidden / targetDim = 2^n    | fuer alle targetDim != 0
   // <=> n = log2(firstHidden / targetDim)
+  
+  if (!useListLayers) {
+    return generateChannelNet(targetDim, secondLast);
+  }
   
   Net* net = new Net(numCopies);
   net->addLayer(new FullyConnectedLayer::FullyConnectedLayerArguments(width, height), true);
@@ -116,11 +120,54 @@ Net* ConvolutionNetGenerator::generateNet(int targetDim, int secondLast) const
 
 
 
+// The same net of ChannelConvolutionLayers: the kernels become maps, layers
+// without shared weights layers of receptive fields, kernels over the
+// boundary a border, and the inverted layers transposed layers. The fully
+// connected layers follow the same rule.
+Net* ConvolutionNetGenerator::generateChannelNet(int targetDim, int secondLast) const
+{
+  typedef ChannelConvolutionLayer::ChannelConvolutionLayerArguments Maps;
+  Net* net = new Net(numCopies);
+  net->addLayer(new FullyConnectedLayer::FullyConnectedLayerArguments(width, height), true);
+  for (int i=0; i < numReceptLayers; i++) {
+    net->addLayer(new Maps(numKernels, fieldWidth, i==0 ? 1 : 2, i==0 ? 1 : numKernels, shareBias, NPP_AUTO, shareWeights, i == 0 ? true : overlapping), true);
+    net->layers[i+1]->connectLayer(net->layers[i]);
+  }
+  
+  int size = net->layers[numReceptLayers]->numUnits / reductionBase;
+  int threshold = secondLast > 0 ? secondLast : reductionBase * targetDim;
+  vector<int> numUnits;
+  while (size > threshold) {
+    numUnits.push_back(size);
+    size /= reductionBase;
+  }
+  numUnits.push_back(targetDim);
+  for (int i=numUnits.size()-2; i >= 0; i--) {
+    numUnits.push_back(numUnits[i]);
+  }
+  for (unsigned int i=0; i < numUnits.size(); i++) {
+    net->addLayer(new FullyConnectedLayer::FullyConnectedLayerArguments(numUnits[i], 1), true);
+    net->layers[net->getTopologyData().layerCount-1]->connectLayer(net->layers[net->getTopologyData().layerCount-2]);
+  }
+  net->addLayer(new FullyConnectedLayer::FullyConnectedLayerArguments(net->layers[numReceptLayers]->numCols, net->layers[numReceptLayers]->numRows), true);
+  net->layers[net->getTopologyData().layerCount-1]->connectLayer(net->layers[net->getTopologyData().layerCount-2]);
+  
+  for (int i=numReceptLayers-1; i >= 0; i--) {  // the counterpart of layer i+1 gives back the maps of layer i
+    int maps = i == 0 ? 1 : numKernels;
+    net->addLayer(new Maps(net->layers[i]->numCols, net->layers[i]->numRows / maps, maps, fieldWidth, i==0 ? 1 : 2, numKernels, true, 
+                           shareBias, NPP_AUTO, shareWeights, i == 0 ? true : overlapping), true);
+    net->layers[net->getTopologyData().layerCount-1]->connectLayer(net->layers[net->getTopologyData().layerCount-2]);
+  }
+  net->initWeights(0, 0.1);
+  return net;
+}
+
+
 // /////////////////////////////////////////////////////////////////////////////
 // autoencoders of convolution layers with channels
 
 ChannelConvolutionNetGenerator::ChannelConvolutionNetGenerator(int width, int height, int channels, int numCopies)
-: activation(NPP_LOGISTIC), output(NPP_LOGISTIC), shareBias(true), product(NPP_AUTO), width(width), height(height), channels(channels), numCopies(numCopies)
+: activation(NPP_LOGISTIC), output(NPP_LOGISTIC), shareBias(true), product(NPP_AUTO), shareWeights(true), border(false), width(width), height(height), channels(channels), numCopies(numCopies)
 {
   assert(width > 0 && height > 0 && channels > 0);
 }
@@ -154,7 +201,7 @@ Net* ChannelConvolutionNetGenerator::generateNet(int targetDim) const
   net->addLayer(new FullArguments(width, height * channels), true);
   for (unsigned int i=0; i < convolutions.size(); i++) {
     net->addLayer(new ConvolutionArguments(convolutions[i].channels, convolutions[i].kernelSize, convolutions[i].stepsize, 
-                                           maps.back().channels, shareBias, product), true);
+                                           maps.back().channels, shareBias, product, shareWeights, border), true);
     BasicLayerType* layer = net->layers.back();
     layer->connectLayer(net->layers[net->layers.size()-2]);
     Maps here = { layer->numCols, layer->numRows / convolutions[i].channels, convolutions[i].channels };
@@ -179,7 +226,7 @@ Net* ChannelConvolutionNetGenerator::generateNet(int targetDim) const
   // decoder: the transposed layers, from the last convolution layer back to the input
   for (int i=(int)convolutions.size()-1; i >= 0; i--) {
     net->addLayer(new ConvolutionArguments(maps[i].cols, maps[i].rows, maps[i].channels, convolutions[i].kernelSize, convolutions[i].stepsize,
-                                           maps[i+1].channels, true, shareBias, product), true);
+                                           maps[i+1].channels, true, shareBias, product, shareWeights, border), true);
     net->layers.back()->connectLayer(net->layers[net->layers.size()-2]);
   }
   if (!convolutions.size()) { // no convolution at all: a plain autoencoder
