@@ -143,6 +143,28 @@ namespace NPP2 {
   };
   
   
+  /** Implements Kingma's and Ba's Adam. Unlike RProp it also works with
+   * mini-batches (see numMiniBatches of Net::train). */
+  class ADAM : public UpdateFunction {
+  public:
+    virtual void operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variables);
+    virtual void setParameters(const FTYPE* params);
+    virtual void getParameters(FTYPE* params) const;
+    virtual void initVariables(FTYPE* variables) const;
+
+    virtual UpdateFunction* clone() const;
+
+    /** params: learning rate, beta1, beta2, epsilon. A zero selects the
+     * usual value: 0.001, 0.9, 0.999 and 1e-8. */
+    ADAM(FTYPE* params);
+  protected:
+    FTYPE rate;
+    FTYPE beta1;
+    FTYPE beta2;
+    FTYPE epsilon;
+  };
+
+
   /** Abstract base class of all error functions. This allows NPP2 to use
    * different error functions in its net class. You can easily add your
    * own error function by deriving from this class. */

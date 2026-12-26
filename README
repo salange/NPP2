@@ -11,7 +11,8 @@ History of N++2
 2012-2014  Small fixes by Julian Schmid and Manuel Blum.
 2026       Modernization. First only what current compilers need (CMake 3.10
            or newer, C++17). Then four changes that make the training 51 to
-           63 times faster, each of them a switch: see below.
+           63 times faster, each of them a switch, and the update rule Adam:
+           see below.
 
 This is the modernized version. To use the original version, check out one
 of these two tags:
@@ -100,6 +101,42 @@ epochs. Compiling n++2 with -march=native changes nothing.
 - The sparse layer types (IndividuallyConnectedLayer, ConvolutionLayer) and
   the MultimodalCrossEntropyOutputLayer still propagate one pattern after
   the other, and Net::test does as well.
+
+Since December 2026 n++2 also has the update rule Adam (Kingma and Ba) besides
+RProp. Unlike RProp it also learns with several updates per epoch:
+
+  FTYPE params[MAX_PARAMS] = {0.001};   // learning rate, then beta1, beta2
+                                        // and epsilon. 0: the usual value
+  net.setUpdateFunc(NPP_ADAM, params);  // NPP_RPROP is the default
+  net.train(&pattern, threads, false, &errorFunction, numMiniBatches);
+
+Net::train takes the patterns of a mini-batch in the order of the pattern
+set: shuffle the set between the epochs. On the 4800-512-64-1 net from above,
+which learns the depth of a hand in mm, with a rate of 0.001:
+
+  Update rule and                         seconds    Validation error
+  patterns per update            Threads  per epoch  below 40 mm after
+  -----------------------------  -------  ---------  -------------------
+  RProp, all 9,722               48       0.035      189 epochs, 6.6 s
+  Adam, all 9,722                48       0.035      not in 200 epochs
+  Adam, 2,048                    24       0.057      not in 30 epochs
+  Adam, 512                      12       0.130      not in 30 epochs
+  Adam, 128                      12       0.588      12 epochs, 5.5 s
+
+After 30 epochs with 128 patterns per update the validation error is 35 mm
+(31 mm at its best); RProp ends at 39 mm after 200 epochs. On the
+4800-512-64-512-4800 autoencoder Adam with 128 patterns per update is below
+30 grey levels after 4 epochs and 3.4 s and at 19 after 30 epochs; RProp
+needs 53 epochs and 4.9 s and ends at 26 after 60 epochs.
+
+- Small mini-batches want fewer threads: every thread sums the derivatives
+  of all weights for its part of each mini-batch, which costs more than it
+  brings when that part is only a few patterns. With 128 patterns per
+  update an epoch takes 0.59 s with 12 threads and 1.13 s with 48.
+- With mini-batches the threads now share exactly the patterns of each
+  mini-batch. N++2 used to let thread i go on for i more patterns, so that
+  patterns at the border were also used in the next mini-batch.
+- Net::saveNet writes the update rule, so a loaded net keeps it.
 
 The latest (development) version of N++2 can be downloaded from GitHub:
 git clone https://github.com/salange/NPP2

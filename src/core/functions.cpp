@@ -133,6 +133,57 @@ void RPROP::operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variabl
 }
 
 
+ADAM::ADAM(FTYPE* params)
+: UpdateFunction()
+{
+  numVariables = 4;
+  setParameters(params);
+}
+
+void ADAM::setParameters(const FTYPE* params)
+{
+  rate    = params[0] ? params[0] : (FTYPE) 0.001;
+  beta1   = params[1] ? params[1] : (FTYPE) 0.9;
+  beta2   = params[2] ? params[2] : (FTYPE) 0.999;
+  epsilon = params[3] ? params[3] : (FTYPE) 1e-8;
+}
+
+void ADAM::getParameters(FTYPE* params) const
+{
+  params[0] = rate;
+  params[1] = beta1;
+  params[2] = beta2;
+  params[3] = epsilon;
+}
+
+void ADAM::initVariables(FTYPE* variables) const
+{
+  variables[0] = 0.; // running mean of the derivative
+  variables[1] = 0.; // running mean of the squared derivative
+  variables[2] = 1.; // beta1 to the power of the number of updates so far
+  variables[3] = 1.; // beta2 to the power of the number of updates so far
+}
+
+UpdateFunction* ADAM::clone() const
+{
+  return new ADAM(*this);
+}
+
+void ADAM::operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variables)
+{
+  variables[0] = beta1 * variables[0] + (1 - beta1) * *dEdw;
+  variables[1] = beta2 * variables[1] + (1 - beta2) * *dEdw * *dEdw;
+  variables[2] *= beta1;
+  variables[3] *= beta2;
+
+  // both means start at zero: dividing by 1 - beta^t corrects that
+  *delta = - rate * (variables[0] / (1 - variables[2])) / (std::sqrt(variables[1] / (1 - variables[3])) + epsilon);
+  *weight += *delta;
+
+  *dEdw = (FTYPE) 0;  /* important: clear dEdw !*/
+}
+
+
 FTYPE SquaredError::error(FTYPE output, FTYPE target) const
 {
   return (output-target)*(output-target);

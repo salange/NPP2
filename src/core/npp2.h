@@ -58,6 +58,7 @@ namespace NPP2 {
     
 
   enum ActivationType { NPP_LOGISTIC=0, NPP_LINEAR };
+  enum UpdateType { NPP_RPROP=0, NPP_ADAM };   ///< update functions of Net::setUpdateFunc
   
   /** Parallel implementation of a multi-layer perceptron providing
    *  the core functionallity of N++2 
@@ -192,7 +193,7 @@ namespace NPP2 {
     
     /**
      * sets the update function that is used during weight update.
-     * \param typ id of the update function (default is NPP::RPOP)
+     * \param typ id of the update function: NPP_RPROP (default) or NPP_ADAM
      * \param params array of parameters used by the update function (at max MAX_PARAMS)
      */
     void setUpdateFunc(int typ, FTYPE *params);
@@ -302,6 +303,7 @@ namespace NPP2 {
     
   protected:
     TopologyData topoData;           ///< read-only information about the network's structure
+    int updateType;                  ///< id of the weight update function (NPP_RPROP or NPP_ADAM)
     FTYPE updateParams[MAX_PARAMS];  ///< parameters of the weight update function
     UpdateFunction* updateFunction;  ///< pointer to the weight update function
 

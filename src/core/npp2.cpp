@@ -304,8 +304,12 @@ void Net::setUpdateFunc(int typ, FTYPE *params)
   if (updateFunction) {
     delete updateFunction;
   }
-  if (typ == 0)  { // RPROP
+  updateType = typ;
+  if (typ == NPP_RPROP)  {
     updateFunction = new RPROP(params);
+  }
+  else if (typ == NPP_ADAM) {
+    updateFunction = new ADAM(params);
   }
   else {
     cerr << "Update function " << typ << " unknown." << endl;
@@ -360,7 +364,7 @@ Net::~Net()
   deleteStructure();
 }
 
-Net::Net(int numCopies) : batchRows(128), threadedUpdate(true), skipInputDerivative(true), inVec(0), outVec(0), layers(0), updateFunction(0), numCopies(numCopies), workerData(0)
+Net::Net(int numCopies) : batchRows(128), threadedUpdate(true), skipInputDerivative(true), inVec(0), outVec(0), layers(0), updateType(NPP_RPROP), updateFunction(0), numCopies(numCopies), workerData(0)
 {
   topoData.layerCount = 0;
   topoData.inCount = topoData.outCount = 0;
@@ -465,8 +469,8 @@ void Net::trainWorker(WorkerData* arg)
 {
   int perBatch = arg->pattern->pattern_count / arg->numMiniBatches;
   int end = arg->pattern->pattern_count;
-  if (arg->batch < arg->numMiniBatches-1 && perBatch*(arg->batch+1)+arg->thread < end) { // process remainder in last batch
-    end = perBatch*(arg->batch+1)+arg->thread;
+  if (arg->batch < arg->numMiniBatches-1) { // process remainder in last batch
+    end = perBatch*(arg->batch+1);          // the workers share exactly the patterns of this mini-batch. N++2 used to let worker i go on for i more patterns, so that patterns at the border were also used in the next mini-batch.
   }
   arg->tss += trainPatterns(arg->pattern, perBatch * arg->batch + arg->thread, end, arg->numThreads, arg->thread+1, arg->trainId, arg->errorFunction);
 }
@@ -595,7 +599,7 @@ void Net::saveNet(std::ostream& out) const
   out << "topology: ";
   for(int l= 0; l<topoData.layerCount; l++)
     out << layers[l]->numUnits << " ";
-  out << endl << "set_update_f " << 0 << " "; //update_id << " ";
+  out << endl << "set_update_f " << updateType << " ";
   for(int i= 0; i<MAX_PARAMS; i++)
     out << updateParams[i] << " ";
   out << endl << endl;
