@@ -109,6 +109,9 @@ namespace NPP2 {
    * - in each vector storing values for the units (neurons), the first numUnits+1 
    *   entries are for the 'real' unit. Afterwards there are numCopies copies of
    *   the values used for parallel processing. 
+   * - each of them, the 'real' one included, holds batchRows patterns one after 
+   *   the other: the rows of a matrix with numUnits+1 columns. A single pattern
+   *   uses the first row.
    * - there are copies for activations and derivatives, but never for the weights,
    *   as these are the same in each thread and are not touched (changed) by the
    *   threads but only after joining partial results from the different threads.
@@ -140,6 +143,7 @@ namespace NPP2 {
     int numRows;            ///< number of units per row
     int numCols;            ///< number of units per column
     int numCopies;          ///< number of copies of this layer (used during parallel processing)
+    int batchRows;          ///< number of patterns each copy holds (the net's batchRows)
     int numWeights;         ///< total number of weights (connections) TO this layer.
     
     
@@ -161,6 +165,9 @@ namespace NPP2 {
 #ifdef __APPLE__
 #pragma mark Accessing individual neurons
 #endif    
+    /** position of the first pattern of the given copy in the arrays */
+    inline int copyPos(int copy) const { return copy * batchRows * (numUnits+1); }
+    
     /** calculates the index into the arrays given the index of the unit and the
      * number of the copy to access */
     inline int calcIdFromIndex(int index, int copy=0) const;
@@ -181,12 +188,14 @@ namespace NPP2 {
 #endif 
     /** propagates the given input through the layer, using the specified
      * copy. The net's propagation method will call this method with the
-     * output of the previous layer. */
-    virtual void forwardPass(FTYPE *input, int copy=0)=0;  
+     * output of the previous layer. Propagates the given number of patterns 
+     * at once: the rows of the input. */
+    virtual void forwardPass(FTYPE *input, int copy=0, int rows=1)=0;  
     /** back-propagates the given "input" through the layer, using the specified
      * copy. The net's backpropagation method will call this method with dedout
-     * "received" from the subsequent layer */
-    virtual void backwardPass(FTYPE *dedout, int copy=0)=0;
+     * "received" from the subsequent layer. Like the input, dedout has a row
+     * per pattern. It may be 0, if nobody needs the derivatives it would hold. */
+    virtual void backwardPass(FTYPE *dedout, int copy=0, int rows=1)=0;
     /** updates the weights according to the caclulated error terms using an
      * appropriate learning method (e.g. backpropagation or RProp). */
     virtual void updateWeights(int numCopies=0)=0;

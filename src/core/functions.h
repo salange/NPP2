@@ -47,8 +47,13 @@
 
 #include <cmath>
 
+#ifdef NPP2_DOUBLE            // build option of CMake: compute in 64 bit, as N++2 always did, instead of 32 bit
 #define FTYPE double          ///< use single or double precision floating point number?
-#define CBLASPRECISION d      ///< precision character for calls of BLAS functions. Must match the choice of precision (s:float or d:double).
+#define CBLAS(name) cblas_d##name  ///< BLAS function of the matching precision (s: float, d: double).
+#else
+#define FTYPE float
+#define CBLAS(name) cblas_s##name
+#endif
 
 #define MAX_VARIABLES 10      ///< maximum number of variables for each connection between neurons
 #define MAX_PARAMS 10         ///< maximum number of paramater to wheight update functions
@@ -66,7 +71,7 @@ namespace NPP2 {
   {
     if (x >= 16.0) x = 16.0;     /* avoid under/overflow */
     if (x <= - 16.0) x = -16.0;
-    return( (FTYPE) (1.0 / (1.0 + exp( -x))) );
+    return( (FTYPE) (1.0 / (1.0 + std::exp( -x))) );
   }
   
   /** derivative of the logistic function */

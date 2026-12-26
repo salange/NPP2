@@ -45,12 +45,12 @@ int PatternSet::load_pattern(const string& filename)
     printf("Kein Speicherplatz bei Patternset!\n");
     exit(1);
   }
-  input = new double* [MAX_NO_OF_PATTERN];
+  input = new FTYPE* [MAX_NO_OF_PATTERN];
   if (input == 0){
     printf("Kein Speicherplatz bei Patternset!\n");
     exit(1);
   }
-  target = new double* [MAX_NO_OF_PATTERN];
+  target = new FTYPE* [MAX_NO_OF_PATTERN];
   if (target == 0){
     printf("Kein Speicherplatz bei Patternset!\n");
     exit(1);
@@ -93,12 +93,12 @@ int PatternSet::load_pattern(const string& filename)
 	name[p][j] = 0;
       }
       else { /* read input and target */
-	input[p] = new double [input_count];
+	input[p] = new FTYPE [input_count];
 	if (input[p] == 0){
 	  printf("Kein Speicherplatz bei Patternset!\n");
 	  exit(1);
 	}
-	target[p] = new double [target_count];
+	target[p] = new FTYPE [target_count];
 	if (target[p] == 0){
 	  printf("Kein Speicherplatz bei Patternset!\n");
 	  exit(1);
@@ -106,7 +106,7 @@ int PatternSet::load_pattern(const string& filename)
 	for(i=0,value=strtok(s, " \t");
 	    (value!=NULL)&&i<input_count;value=strtok( NULL," \t" ),i++){
 	  /* parse input line */
-	  input[p][i] = (double)atof(value);
+	  input[p][i] = (FTYPE)atof(value);
 	} /* for */
 	if (target_count>0){  /* read target pattern */
 	  do{
@@ -121,7 +121,7 @@ int PatternSet::load_pattern(const string& filename)
 	  for(i=0,value=strtok(s, " \t");
 	      (value!=NULL)&&i<target_count;value=strtok( NULL," \t" ),i++){
 	    /* parse target line */
-	    target[p][i] = (double)atof(value);
+	    target[p][i] = (FTYPE)atof(value);
 	  }/* for */
 	} /* if targets */
 	p++;

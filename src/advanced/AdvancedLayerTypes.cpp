@@ -126,18 +126,19 @@ LayerArguments* MultimodalCrossEntropyOutputLayer::getArguments() const
   return new MultimodalCrossEntropyOutputLayerArguments(numCols, numRows );
 }
 
-void MultimodalCrossEntropyOutputLayer::forwardPass(FTYPE *input, int copy)
+void MultimodalCrossEntropyOutputLayer::forwardPass(FTYPE *input, int copy, int rows)
 {
+ for (int r=0; r < rows; r++, input += previousDim+1) { // one pattern after the other
   // procedure:
   // first, calculate the net inputs to all neurons
   // then, sum up all the activations of all neurons
   // finally, use the sum to "weight" the output of each individual neuron
   
-  int pos = copy*(numUnits+1);
+  int pos = copyPos(copy) + r*(numUnits+1);
   double sum = 0.;
   
   // First: caclulate netinputs (using a BLAS matrix-vector operation)
-  cblas_dgemv( CblasRowMajor,// matrix comes in row-major encoding
+  CBLAS(gemv)( CblasRowMajor,// matrix comes in row-major encoding
                CblasNoTrans, // do not transpose 
                numUnits,     // M = dim of output vector (will hold net inputs)
                previousDim+1,// N = dim of input (dim of previous layer +1 Bias-N.)
@@ -156,16 +157,18 @@ void MultimodalCrossEntropyOutputLayer::forwardPass(FTYPE *input, int copy)
   for (int i=1; i <= numUnits; i++) { // finally: calculate outputs
     out[pos+i] = exp(netin[pos+i]) / sum;
   }
+ }
 }
 
-void MultimodalCrossEntropyOutputLayer::backwardPass(FTYPE *dedout, int copy)
+void MultimodalCrossEntropyOutputLayer::backwardPass(FTYPE *dedout, int copy, int rows)
 {
   if (getLayerType() != OUTPUT_LAYER) {
     cerr << "Multimodal Cross Entropy Layers can only be used as output layer." << endl;
     exit(1); ///< \todo : this better should throw an exception!
   }
   
-  int pos = copy*(numUnits+1);
+ for (int r=0; r < rows; r++) { // one pattern after the other
+  int pos = copyPos(copy) + r*(numUnits+1);
   int posWeightMatrices = copy*(previousDim+1) * numUnits;
   
   for (int i=1; i <= numUnits; i++) {
@@ -181,7 +184,7 @@ void MultimodalCrossEntropyOutputLayer::backwardPass(FTYPE *dedout, int copy)
   
   // given dEdnet, now calculate partial derivatives for the individual weights.
   // uses a blas matrix-matrix operation to achieve this (output will be a matrix).
-  cblas_dgemm( CblasRowMajor,            // Row-Major encoding of matrix
+  CBLAS(gemm)( CblasRowMajor,            // Row-Major encoding of matrix
                CblasNoTrans,             // no matrix needs
                CblasNoTrans,             // to be transposed 
                numUnits, 
@@ -190,7 +193,7 @@ void MultimodalCrossEntropyOutputLayer::backwardPass(FTYPE *dedout, int copy)
                1., 
                &dEdnet[pos+1],           // input matrix with dEdnet
                1, 
-               &net->layers[layerId-1]->out[copy*(previousDim+1)],// input with activations (actually a vector, but used here as a matrix)
+               &net->layers[layerId-1]->out[net->layers[layerId-1]->copyPos(copy) + r*(previousDim+1)],// input with activations (actually a vector, but used here as a matrix)
                previousDim+1, 
                1.,                       // in order to sum up over the pattern!
                &dEdw[posWeightMatrices], // sum up in copy-th copy of dEdw
@@ -199,8 +202,8 @@ void MultimodalCrossEntropyOutputLayer::backwardPass(FTYPE *dedout, int copy)
   // now sum up the partial derivatives comming from different outgoing connections
   // for each of the previous layer's neurons. This uses a BLAS 
   // matrix-vector operation.
-  cblas_dgemv(CblasRowMajor, CblasTrans, numUnits, previousDim, 1., weights+1, previousDim+1, &dEdnet[pos+1], 1, 0., dedout, 1);  // skip bias
-  
+  if (dedout) CBLAS(gemv)(CblasRowMajor, CblasTrans, numUnits, previousDim, 1., weights+1, previousDim+1, &dEdnet[pos+1], 1, 0., dedout + r*(previousDim+1), 1);  // skip bias
+ }
 }
 
 
@@ -241,9 +244,10 @@ IndividuallyConnectedLayer::~IndividuallyConnectedLayer()
   }
 }
 
-void IndividuallyConnectedLayer::forwardPass(FTYPE *input, int copy)
+void IndividuallyConnectedLayer::forwardPass(FTYPE *input, int copy, int rows)
 {
-  int pos  = copy*(numUnits+1);
+ for (int r=0; r < rows; r++, input += net->layers[layerId-1]->numUnits+1) { // one pattern after the other
+  int pos  = copyPos(copy) + r*(numUnits+1);
   for (int i=1; i <= numUnits; i++) {
     netin[pos+i] = (FTYPE) 0;
   }
@@ -255,12 +259,14 @@ void IndividuallyConnectedLayer::forwardPass(FTYPE *input, int copy)
   for (int i=1; i <= numUnits; i++) {
     out[pos+i] = act_f(netin[pos+i]);
   }
+ }
 }
 
-void IndividuallyConnectedLayer::backwardPass(FTYPE *dedout, int copy)
+void IndividuallyConnectedLayer::backwardPass(FTYPE *dedout, int copy, int rows)
 { 
+ for (int r=0; r < rows; r++) { // one pattern after the other
   // intialize of positions of the relevant copy for the activations in this layer, for the activations of the previous layer and for the dEdw of the kernels
-  int pos = copy*(numUnits+1);
+  int pos = copyPos(copy) + r*(numUnits+1);
 
   
   for (int i=1; i <= numUnits; i++) {
@@ -269,18 +275,21 @@ void IndividuallyConnectedLayer::backwardPass(FTYPE *dedout, int copy)
   }
   
   if (getLayerType() == INPUT_LAYER) {
-    memcpy(dedout, &(dEdnet[pos+1]), sizeof (FTYPE) * numUnits);
-    return; // ready. Otherwise calc derivs for weights and output of previous layer.
+    if (dedout) memcpy(dedout + r*(numUnits+1), &(dEdnet[pos+1]), sizeof (FTYPE) * numUnits);
+    continue; // ready. Otherwise calc derivs for weights and output of previous layer.
   }
   
-  int posPrev = copy*(net->layers[layerId-1]->numUnits+1);
+  int previousDim = net->layers[layerId-1]->numUnits;
+  int posPrev = net->layers[layerId-1]->copyPos(copy) + r*(previousDim+1);
   int posWeights = copy*(weights.size());
+  FTYPE* dedoutRow = dedout ? dedout + r*(previousDim+1) : 0;
   
   for (unsigned int i=0; i < connections.size(); i++) {
     dEdw[posWeights+connections[i].index] += dEdnet[pos+connections[i].to] * net->layers[layerId-1]->out[posPrev+connections[i].from]; // ok, die Ausgabe von out[copy + 0] muesste 1 sein
       // Achtung: dedout wird nicht inklusive Bias-neuron übergeben!!!
-    dedout[connections[i].from-1] += dEdnet[pos+connections[i].to] * weights[connections[i].index]; 
+    if (dedoutRow) dedoutRow[connections[i].from-1] += dEdnet[pos+connections[i].to] * weights[connections[i].index]; 
   }
+ }
 }
 
 void IndividuallyConnectedLayer::updateWeights(int numThreads)
@@ -292,8 +301,8 @@ void IndividuallyConnectedLayer::updateWeights(int numThreads)
   
   if (numThreads > 1) {
     for (int i=1; i <= numThreads; i++) {
-      cblas_daxpy(weights.size(), 1., &dEdw[weights.size()*i], 1, &dEdw[0], 1);  // Gewichständerungen zusammensummieren: N*N kernel-weights + 1 Biasgewicht
-      cblas_dscal(weights.size(), 0., &dEdw[weights.size()*i], 1);           // und auf null setzen
+      CBLAS(axpy)(weights.size(), 1., &dEdw[weights.size()*i], 1, &dEdw[0], 1);  // Gewichständerungen zusammensummieren: N*N kernel-weights + 1 Biasgewicht
+      CBLAS(scal)(weights.size(), 0., &dEdw[weights.size()*i], 1);           // und auf null setzen
     }
   }
   

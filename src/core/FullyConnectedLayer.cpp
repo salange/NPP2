@@ -52,6 +52,8 @@
 
 #include "Registry.h"
 #include <cassert>
+#include <thread>
+#include <vector>
 
 using namespace std;
 using namespace NPP2;
@@ -166,33 +168,56 @@ void FullyConnectedLayer::initWeights(int mode, FTYPE range)
   }
 }
 
-void FullyConnectedLayer::forwardPass(FTYPE *input, int copy)
+void FullyConnectedLayer::forwardPass(FTYPE *input, int copy, int rows)
 {
-  int pos = copy*(numUnits+1);
-  cblas_dgemv (CblasRowMajor, CblasNoTrans, numUnits, previousDim+1,    // M = Ausgabevektor mit netins. N = Eingabevektor mit Ausgabe der vorherigen Schicht (+1 Bias-Neuron)
-               1., weights, previousDim+1, input, 1, 0., &netin[pos+1], 1); // lda ist bei row-major die Spaltenanzahl previousDim+1
-  for (int i=1; i <= numUnits; i++) {
-    out[pos+i] = act_f(netin[pos+i]);
+  int pos = copyPos(copy);
+  if (rows == 1) {
+    CBLAS(gemv) (CblasRowMajor, CblasNoTrans, numUnits, previousDim+1,    // M = Ausgabevektor mit netins. N = Eingabevektor mit Ausgabe der vorherigen Schicht (+1 Bias-Neuron)
+                 1., weights, previousDim+1, input, 1, 0., &netin[pos+1], 1); // lda ist bei row-major die Spaltenanzahl previousDim+1
+  }
+  else {
+    CBLAS(gemm) (CblasRowMajor, CblasNoTrans, CblasTrans, rows, numUnits, previousDim+1,       // netin = input * weights^T: a row of netins per pattern. input has the outputs of the previous layer (+1 Bias-Neuron) in its rows
+                 1., input, previousDim+1, weights, previousDim+1, 0., &netin[pos+1], numUnits+1); // +1 skips the bias column of netin
+  }
+  for (int r=0; r < rows; r++, pos += numUnits+1) {
+    for (int i=1; i <= numUnits; i++) {
+      out[pos+i] = act_f(netin[pos+i]);
+    }
   }
 }
 
-void FullyConnectedLayer::backwardPass(FTYPE *dedout, int copy)
+void FullyConnectedLayer::backwardPass(FTYPE *dedout, int copy, int rows)
 {
-  int pos = copy*(numUnits+1);
+  int pos = copyPos(copy);
   int posWeightMatrices = copy*(previousDim+1) * numUnits; // this points to the correct copy of the weights matrices and the corresponding derivatives
-  for (int i=1; i <= numUnits; i++) {
-    dEdnet[pos+i] = dEdo[pos+i] * deriv_f(out[pos+i], netin[pos+i]);
-    dEdo[pos+i] = (FTYPE) 0;
+  for (int r=0, p=pos; r < rows; r++, p += numUnits+1) {
+    for (int i=1; i <= numUnits; i++) {
+      dEdnet[p+i] = dEdo[p+i] * deriv_f(out[p+i], netin[p+i]);
+      dEdo[p+i] = (FTYPE) 0;
+    }
+    if (getLayerType() == INPUT_LAYER && dedout) {
+      memcpy(dedout + r*(numUnits+1), &(dEdnet[p+1]), sizeof (FTYPE) * numUnits);
+    }
   }
   if (getLayerType() == INPUT_LAYER) {
-    memcpy(dedout, &(dEdnet[pos+1]), sizeof (FTYPE) * numUnits);
     return; // ready. Otherwise calc derivs for weights and output of previous layer.
   }
-  cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, numUnits, previousDim+1, 1, 1., &dEdnet[pos+1], 1, 
-              &net->layers[layerId-1]->out[copy*(previousDim+1)], previousDim+1, 1.,  // -> 1 in order to sum up over the patterns!
-              &dEdw[posWeightMatrices], previousDim+1); // sum up in correct copy of dEdw
+  FTYPE* previousOut = &net->layers[layerId-1]->out[net->layers[layerId-1]->copyPos(copy)];
+  if (rows == 1) {
+    CBLAS(gemm)(CblasRowMajor, CblasNoTrans, CblasNoTrans, numUnits, previousDim+1, 1, 1., &dEdnet[pos+1], 1, 
+                previousOut, previousDim+1, 1.,  // -> 1 in order to sum up over the patterns!
+                &dEdw[posWeightMatrices], previousDim+1); // sum up in correct copy of dEdw
   
-  cblas_dgemv(CblasRowMajor, CblasTrans, numUnits, previousDim, 1., weights+1, previousDim+1, &dEdnet[pos+1], 1, 0., dedout, 1);  // skip bias
+    if (dedout) CBLAS(gemv)(CblasRowMajor, CblasTrans, numUnits, previousDim, 1., weights+1, previousDim+1, &dEdnet[pos+1], 1, 0., dedout, 1);  // skip bias
+  }
+  else {
+    CBLAS(gemm)(CblasRowMajor, CblasTrans, CblasNoTrans, numUnits, previousDim+1, rows, 1., &dEdnet[pos+1], numUnits+1,  // dEdw += dEdnet^T * out of previous layer
+                previousOut, previousDim+1, 1.,  // -> 1 in order to sum up over the patterns!
+                &dEdw[posWeightMatrices], previousDim+1); // sum up in correct copy of dEdw
+  
+    if (dedout) CBLAS(gemm)(CblasRowMajor, CblasNoTrans, CblasNoTrans, rows, previousDim, numUnits, 1., &dEdnet[pos+1], numUnits+1,  // dedout = dEdnet * weights
+                            weights+1, previousDim+1, 0., dedout, previousDim+1);  // skip bias
+  }
 }
 
 void FullyConnectedLayer::updateWeights(int numThreads)
@@ -202,10 +227,21 @@ void FullyConnectedLayer::updateWeights(int numThreads)
     exit(1);
   }
   
+  if (numThreads > 1 && net->threadedUpdate) { // each thread sums the derivatives and updates the weights of its share of the units
+    vector<thread> threads;
+    for (int i=0; i < numThreads; i++) {
+      threads.emplace_back(&FullyConnectedLayer::updateUnits, this, (long)numUnits*i/numThreads, (long)numUnits*(i+1)/numThreads, numThreads);
+    }
+    for (int i=0; i < numThreads; i++) {
+      threads[i].join();
+    }
+    return;
+  }
+  
   if (numThreads > 1) {
     for (int i=1; i <= numThreads; i++) {
-      cblas_daxpy((previousDim+1)*numUnits, 1., &dEdw[(previousDim+1)*numUnits*i], 1, dEdw, 1); // sum the partial sums of the derivatives
-      cblas_dscal((previousDim+1)*numUnits, 0., &dEdw[(previousDim+1)*numUnits*i], 1);          // and set the copies back to zero (for the next iteration)
+      CBLAS(axpy)((previousDim+1)*numUnits, 1., &dEdw[(previousDim+1)*numUnits*i], 1, dEdw, 1); // sum the partial sums of the derivatives
+      CBLAS(scal)((previousDim+1)*numUnits, 0., &dEdw[(previousDim+1)*numUnits*i], 1);          // and set the copies back to zero (for the next iteration)
     }
   }
   
@@ -219,6 +255,22 @@ void FullyConnectedLayer::updateWeights(int numThreads)
   }  
 }
 
+
+// the update of the weights to the units from first up to (not including) end,
+// summed over the given number of copies. Used by the threads of updateWeights.
+void FullyConnectedLayer::updateUnits(int first, int end, int numThreads)
+{
+  int numVariables = updateFunction->getNumVariables();
+  int begin = (previousDim+1)*first, count = (previousDim+1)*(end-first);
+  
+  for (int i=1; i <= numThreads; i++) {
+    CBLAS(axpy)(count, 1., &dEdw[(previousDim+1)*numUnits*i + begin], 1, &dEdw[begin], 1); // sum the partial sums of the derivatives
+    CBLAS(scal)(count, 0., &dEdw[(previousDim+1)*numUnits*i + begin], 1);                  // and set the copies back to zero (for the next iteration)
+  }
+  for (int pos=begin; pos < begin+count; pos++) {
+    (*updateFunction) (&weights[pos], &delta[pos], &dEdw[pos], &variables[pos*numVariables]); // now calculte the weight change and apply it
+  }
+}
 
 void FullyConnectedLayer::copyWeights(const BasicLayerType* layer)
 {

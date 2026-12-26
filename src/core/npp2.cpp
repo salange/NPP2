@@ -75,16 +75,16 @@ void Net::forwardPass(const FTYPE *inVec, FTYPE *outVec, int copy)
 {
   assert (topoData.inCount == layers[0]->numUnits);
   
-  memcpy(&(layers[0]->out[copy*(layers[0]->numUnits+1)+1]), // copy specified network input to output of first layer
+  memcpy(&(layers[0]->out[layers[0]->copyPos(copy)+1]), // copy specified network input to output of first layer
          inVec, 
          sizeof(FTYPE) * topoData.inCount);
   
   for (int i=1; i < topoData.layerCount; i++) {             // layer-wise propagation
-    layers[i]->forwardPass(&(layers[i-1]->out[copy*(layers[i-1]->numUnits+1)]), copy);
+    layers[i]->forwardPass(&(layers[i-1]->out[layers[i-1]->copyPos(copy)]), copy);
   }
   
   memcpy(outVec,                                            // copy the calculated ouptut from the last layer to the right part of the output vector
-         &(layers[topoData.layerCount-1]->out[copy*(topoData.outCount+1)+1]),
+         &(layers[topoData.layerCount-1]->out[layers[topoData.layerCount-1]->copyPos(copy)+1]),
          sizeof(FTYPE) * topoData.outCount);
 }
 
@@ -93,12 +93,12 @@ void Net::backwardPass(const FTYPE *dedout, FTYPE *dedin, int copy)
 {
   assert ( topoData.outCount == layers[topoData.layerCount-1]->numUnits);
   
-  memcpy(&(layers[topoData.layerCount-1]->dEdo[copy*(topoData.outCount+1)+1]),  // copy specified part. drivative de/dout to the output layer of the network
+  memcpy(&(layers[topoData.layerCount-1]->dEdo[layers[topoData.layerCount-1]->copyPos(copy)+1]),  // copy specified part. drivative de/dout to the output layer of the network
          dedout, 
          sizeof(FTYPE) * topoData.outCount);
   
   for (int i=topoData.layerCount-1; i > 0; i--) {          // back propagate error through the layers
-    layers[i]->backwardPass(&(layers[i-1]->dEdo[copy*(layers[i-1]->numUnits+1)+1]), copy);
+    layers[i]->backwardPass(&(layers[i-1]->dEdo[layers[i-1]->copyPos(copy)+1]), copy);
   }
   
   layers[0]->backwardPass(dedin, copy);                     // in input layer write derivatives into given dedin argument. there is no copy of dedin at layer zero, like there is with in_vec for the input
@@ -360,7 +360,7 @@ Net::~Net()
   deleteStructure();
 }
 
-Net::Net(int numCopies) : inVec(0), outVec(0), layers(0), updateFunction(0), numCopies(numCopies), workerData(0)
+Net::Net(int numCopies) : batchRows(128), threadedUpdate(true), skipInputDerivative(true), inVec(0), outVec(0), layers(0), updateFunction(0), numCopies(numCopies), workerData(0)
 {
   topoData.layerCount = 0;
   topoData.inCount = topoData.outCount = 0;
@@ -388,17 +388,8 @@ double Net::train(const PatternSet* pattern, int threads, bool id, const ErrorFu
     // times during one iteration over all patterns; once after propagating
     // a (smaller) fraction of the total pattern set.
     for (int batch = 0; batch < numMiniBatches; batch++) { 
-      for (int i=perBatch * batch; i < pattern->pattern_count && (i < perBatch*(batch+1) || batch == numMiniBatches-1); i++) {  // process remainder in last batch
-        forwardPass(pattern->input[i], outVec); // propagate activation through net
-    
-        FTYPE* target = id ? pattern->input[i] : pattern->target[i]; // the 'id' option can be used when training an auto-encoder; id -> target == input
-      
-        for (int d=0; d < topoData.outCount; d++) {
-          tss += errorFunction->error(outVec[d], target[d]);
-          outVec[d] = errorFunction->deriv(outVec[d], target[d]);    // just calculate the partial derviative for the output: out_vec := dE/do = (o-t) 
-        }
-        backwardPass(outVec, inVec);            // back-propagate error-derivatives 
-      }
+      int end = batch == numMiniBatches-1 ? pattern->pattern_count : perBatch*(batch+1);  // process remainder in last batch
+      tss += trainPatterns(pattern, perBatch * batch, end, 1, 0, id, errorFunction);       // propagate activations and back-propagate error-derivatives
       updateWeights();                          // finally update the weights
     }
     return tss;
@@ -428,29 +419,56 @@ double Net::train(const PatternSet* pattern, int threads, bool id, const ErrorFu
   }
 }
 
+// propagates the patterns first, first+step, ... below end forward and backward
+// on the given copy of the net: batchRows patterns at a time, as the rows of 
+// one matrix per layer. Returns the summed error of these patterns.
+double Net::trainPatterns(const PatternSet* pattern, int first, int end, int step, int copy, bool id, const ErrorFunction* errorFunction)
+{
+  BasicLayerType *in = layers[0], *last = layers[topoData.layerCount-1];
+  vector<const FTYPE*> target(batchRows);
+  double tss = 0.;
+  
+  while (first < end) {
+    int rows = 0;
+    for (; rows < batchRows && first < end; rows++, first += step) { // the next patterns become the rows of the input layer's output
+      memcpy(&(in->out[in->copyPos(copy) + rows*(topoData.inCount+1) + 1]), pattern->input[first], sizeof(FTYPE) * topoData.inCount);
+      target[rows] = id ? pattern->input[first] : pattern->target[first]; // the 'id' option can be used when training an auto-encoder; id -> target == input
+    }
+    
+    for (int i=1; i < topoData.layerCount; i++) {             // layer-wise propagation
+      layers[i]->forwardPass(&(layers[i-1]->out[layers[i-1]->copyPos(copy)]), copy, rows);
+    }
+    
+    for (int r=0; r < rows; r++) {
+      int pos = last->copyPos(copy) + r*(topoData.outCount+1) + 1;
+      for (int d=0; d < topoData.outCount; d++) {
+        tss += errorFunction->error(last->out[pos+d], target[r][d]);
+        last->dEdo[pos+d] = errorFunction->deriv(last->out[pos+d], target[r][d]); // the partial derviative for the output: dE/do = (o-t) 
+      }
+    }
+    
+    for (int i=topoData.layerCount-1; i > 0; i--) {           // back propagate error through the layers
+      FTYPE* dedout = &(layers[i-1]->dEdo[layers[i-1]->copyPos(copy)+1]);
+      if (i == 1 && skipInputDerivative) dedout = 0;          // nobody needs the derivatives at the input
+      layers[i]->backwardPass(dedout, copy, rows);
+    }
+    if (!skipInputDerivative) layers[0]->backwardPass(0, copy, rows);
+  }
+  return tss;
+}
+
 // this is the train-version used by a single worker-thread
-// it's practically identical to the single-thread version above
-// the only differences are
-// a) it works on it's own copy of the network's weights and activations (pos)
-// b) it only processes a fraction of the training pattern; therefore the more complicated loop over the pattern.
+// the only differences to the single-thread version above are
+// a) it works on it's own copy of the network's activations
+// b) it only processes a fraction of the training pattern; therefore the more complicated bounds.
 void Net::trainWorker(WorkerData* arg)
 {
-  int pos = (arg->thread+1) * topoData.outCount;
   int perBatch = arg->pattern->pattern_count / arg->numMiniBatches;
-
-  for (int i=perBatch * arg->batch + arg->thread; 
-       i < arg->pattern->pattern_count && (i < perBatch*(arg->batch+1)+arg->thread || arg->batch == arg->numMiniBatches-1); 
-       i+= arg->numThreads) {
-    forwardPass(arg->pattern->input[i], &outVec[pos], arg->thread+1);
-    
-    FTYPE* target = arg->trainId ? arg->pattern->input[i] : arg->pattern->target[i];
-    
-    for (int d=0; d < topoData.outCount; d++) {
-      arg->tss += arg->errorFunction->error(outVec[pos+d], target[d]); 
-      outVec[pos+d] = arg->errorFunction->deriv(outVec[pos+d], target[d]); 
-    }
-    backwardPass(&outVec[pos], &inVec[pos], arg->thread+1);
+  int end = arg->pattern->pattern_count;
+  if (arg->batch < arg->numMiniBatches-1 && perBatch*(arg->batch+1)+arg->thread < end) { // process remainder in last batch
+    end = perBatch*(arg->batch+1)+arg->thread;
   }
+  arg->tss += trainPatterns(arg->pattern, perBatch * arg->batch + arg->thread, end, arg->numThreads, arg->thread+1, arg->trainId, arg->errorFunction);
 }
 
 
@@ -602,8 +620,8 @@ void Net::loadNet(std::istream& in)
   int i;
   int define_new;   /* type of network description */
   int mode,no;
-  FTYPE range;
-  double p[MAX_PARAMS];
+  double range;
+  FTYPE p[MAX_PARAMS];
   
   if (layers.size()) {
     cerr << "Net defined - OVERWRITING" << endl;
@@ -631,7 +649,7 @@ void Net::loadNet(std::istream& in)
       mode = (int) atoi(value);
       for(i=0,value=strtok( NULL," \t" );(value!=NULL)&&(i<MAX_PARAMS);
           value=strtok( NULL," \t\n" ),i++){
-        p[i] = (double)atof(value);
+        p[i] = (FTYPE)atof(value);
       } /* finished reading update params  */
       setUpdateFunc(mode,p);
     }

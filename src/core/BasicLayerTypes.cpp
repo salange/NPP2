@@ -106,21 +106,22 @@ numCols(unitsPerRow), numCopies(numCopies), numWeights(0), updateFunction(0)
 void BasicLayerType::initLayer()
 {
   if (numUnits > 0) {
+    batchRows = net->batchRows;
   
     // create and zero-initialize the needed vectors to hold net-input, 
     // output, and partial derivatives for each neuron. there is one entry for
-    // each of the neurons (including the bias neuron 0) in each of the copies. 
-    dEdo   = new FTYPE[(numUnits+1)*(numCopies+1)];
-    dEdnet = new FTYPE[(numUnits+1)*(numCopies+1)]; 
-    out    = new FTYPE[(numUnits+1)*(numCopies+1)]; 
-    netin  = new FTYPE[(numUnits+1)*(numCopies+1)];
+    // each of the neurons (including the bias neuron 0) for each pattern in each of the copies. 
+    dEdo   = new FTYPE[(numUnits+1)*batchRows*(numCopies+1)];
+    dEdnet = new FTYPE[(numUnits+1)*batchRows*(numCopies+1)]; 
+    out    = new FTYPE[(numUnits+1)*batchRows*(numCopies+1)]; 
+    netin  = new FTYPE[(numUnits+1)*batchRows*(numCopies+1)];
   
-    memset(dEdo,   0, sizeof(FTYPE) * (numUnits+1)*(numCopies+1));
-    memset(dEdnet, 0, sizeof(FTYPE) * (numUnits+1)*(numCopies+1));
-    memset(out,    0, sizeof(FTYPE) * (numUnits+1)*(numCopies+1));
-    memset(netin,  0, sizeof(FTYPE) * (numUnits+1)*(numCopies+1));
+    memset(dEdo,   0, sizeof(FTYPE) * (numUnits+1)*batchRows*(numCopies+1));
+    memset(dEdnet, 0, sizeof(FTYPE) * (numUnits+1)*batchRows*(numCopies+1));
+    memset(out,    0, sizeof(FTYPE) * (numUnits+1)*batchRows*(numCopies+1));
+    memset(netin,  0, sizeof(FTYPE) * (numUnits+1)*batchRows*(numCopies+1));
   
-    for (int i=0; i < numCopies+1; i++) {  // set bias weight to 1
+    for (int i=0; i < batchRows*(numCopies+1); i++) {  // set bias weight to 1
       out[i * (numUnits+1)] = (FTYPE) 1.;
     }
     

@@ -1,7 +1,29 @@
-NOTE: This is the original version of N++2 with only the changes that were
-necessary to compile it now: CMake 3.10 or newer and C++17 compilers. Nothing
-else was changed: the same code, the same algorithms, the same speed. The
-version exactly as it was is tagged "original-version".
+History of N++2
+
+1994       Martin Riedmiller writes n++, a simulator for multi-layer
+           perceptrons that learn with his Resilient Propagation (RProp).
+2007-2010  Sascha Lange develops N++2 on the basis of n++ at the Machine
+           Learning Lab of the University of Freiburg, to train deep
+           autoencoder networks and to use them in real time. With its help
+           the first visual deep reinforcement learning control policies
+           were created. The present code base was started in April 2009.
+2011       N++2 is published on GitHub under the BSD licence.
+2012-2014  Small fixes by Julian Schmid and Manuel Blum.
+2026       Modernization. First only what current compilers need (CMake 3.10
+           or newer, C++17). Then four changes that make the training 51 to
+           63 times faster, each of them a switch: see below.
+
+This is the modernized version. To use the original version, check out one
+of these two tags:
+
+  git checkout original-version
+      N++2 exactly as it was since 2014.
+  git checkout original-modern-compiler-version
+      The original version with only the changes necessary to compile it
+      now. The same code, the same algorithms, the same speed.
+
+The first modernized version is tagged "modernized-version".
+
 
 N++2 is a multi-threaded neural network simulator for simulating large
 neural networks with millions of weights. During the training procedure,
@@ -29,6 +51,55 @@ original (non-parallel) implementation n++ and uses mainly the same interface
 networks in n++2 is different. On a dual quad-core CPU with two threads
 per core (16 threads in parallel) n++2 is about 27 times faster than the
 original n++.
+
+Since December 2026 the training is 51 to 63 times faster than n++2 itself
+was before. Four changes brought this. Each of them is a switch, so that the
+old behaviour can be set again and every combination can be compared. The
+defaults are the fast settings:
+
+  Step                             Switch                     Default  As before
+  -------------------------------  -------------------------  -------  ---------
+  1. 32 bit instead of 64 bit      cmake -DNPP2_DOUBLE=       OFF      ON
+  2. Whole matrices: several       Net::batchRows             128      1
+     patterns per BLAS call
+  3. Weight update in threads      Net::threadedUpdate        true     false
+  4. No derivative for the net's   Net::skipInputDerivative   true     false
+     input during training
+
+Seconds per training epoch, each step on top of the one before:
+
+                                   4800-512-64-1          4800-512-64-512-4800
+                                   seconds  step  total   seconds  step  total
+  -------------------------------  -------  ----  -----   -------  ----  -----
+  n++2 as it was                   2.18           1x      4.69           1x
+  1. 32 bit                        1.08     2.0x  2.0x    2.33     2.0x  2.0x
+  2. Whole matrices                0.076    14x   29x     0.158    15x   30x
+  3. Weight update in threads      0.051    1.5x  43x     0.109    1.4x  43x
+  4. No derivative for the input   0.035    1.5x  63x     0.093    1.2x  51x
+  PyTorch 2.14, 32 bit, same CPU   0.053                  0.187
+
+Measured with 48 threads on an AMD EPYC 9B45, linked to OpenBLAS 0.3.20
+with its AVX-512 kernel and one BLAS thread per n++2 thread: fully connected
+layers of logistic units, RProp with all 9,722 patterns of 4,800 inputs per
+step. All settings learn the same curve. The times are medians over 5 to 59
+epochs. Compiling n++2 with -march=native changes nothing.
+
+- Whole matrices need an optimized BLAS library that knows the processor.
+  OpenBLAS 0.3.20 does not know the EPYC 9B45 and falls back to a kernel
+  without AVX. Then all four steps together bring only 25x (0.090 s) and
+  21x (0.228 s). OPENBLAS_CORETYPE=SKYLAKEX selects the AVX-512 kernel used
+  above, HASWELL the AVX2 kernel (0.047 s and 0.123 s). OPENBLAS_VERBOSE=2
+  shows which kernel is in use. With the reference BLAS the four steps bring
+  4x (0.62 s) and 3.2x (1.51 s).
+- Net::batchRows must be set before the layers are created. Every thread
+  keeps that many patterns per layer in memory. 64 patterns are about 30 %
+  slower than 128, 256 are 7 to 8 % faster, more bring nothing.
+- A program must be compiled with the same NPP2_DOUBLE as the library.
+  Programs built by cmake together with the library get it from the target
+  npp2.
+- The sparse layer types (IndividuallyConnectedLayer, ConvolutionLayer) and
+  the MultimodalCrossEntropyOutputLayer still propagate one pattern after
+  the other, and Net::test does as well.
 
 The latest (development) version of N++2 can be downloaded from GitHub:
 git clone https://github.com/salange/NPP2
@@ -64,6 +135,8 @@ bin             executable files
 N++2 was tested on:
 - OS X Lion   (Xcode and cmake)
 - Ubuntu 10.04 LTS  (cmake)
+- Ubuntu 22.04 LTS  (cmake, modernized version)
+- Arch Linux with GCC 16  (cmake, modernized version)
 
 
 Building n++2 using cmake:

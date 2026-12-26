@@ -108,6 +108,10 @@ namespace NPP2 {
 /** \name Accessing fundamental network information 
   @{ */    
     
+    int batchRows;        ///< number of patterns a copy propagates at once during training, as the rows of one matrix per layer. 1: one pattern at a time, as N++2 always did. Must be set before the layers are created.
+    bool threadedUpdate;  ///< whether the weights are updated by the threads that were used for training (true) or by a single thread, as N++2 always did (false).
+    bool skipInputDerivative; ///< whether training leaves out the derivatives of the error for the net's input, which it does not use (true), or calculates them, as N++2 always did (false). Net::backwardPass always calculates them.
+
     int getNumCopies() const { return numCopies; } ///< returns the number of internal copies of the connection structure. This is an upper limit to the number of threads that can propagate / backpropagate in parallel.
     
     FTYPE* inVec;     ///< input vector of the neural net. May be filled with the input values before calling the forward propagation method.
@@ -298,7 +302,7 @@ namespace NPP2 {
     
   protected:
     TopologyData topoData;           ///< read-only information about the network's structure
-    double updateParams[MAX_PARAMS]; ///< parameters of the weight update function
+    FTYPE updateParams[MAX_PARAMS];  ///< parameters of the weight update function
     UpdateFunction* updateFunction;  ///< pointer to the weight update function
 
 #ifdef __APPLE__    
@@ -334,6 +338,7 @@ namespace NPP2 {
     };
     
     WorkerData* workerData;              ///< array of the data structures for each active worker
+    double trainPatterns(const PatternSet* pattern, int first, int end, int step, int copy, bool id, const ErrorFunction* errorFunction); ///< propagates a share of the patterns forward and backward, several patterns at once
     static void* trainWorker(void* arg); ///< static hook to call the worker's training method during thread creation
     void trainWorker(WorkerData* arg);   ///< parallel training method executed by each worker
 

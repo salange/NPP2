@@ -57,6 +57,11 @@ MESSAGE( STATUS )
 
 ADD_LIBRARY(npp2 STATIC ${core_srcs} ${util_srcs} ${advanced_srcs} ${deep_srcs}) 
 
+OPTION( NPP2_DOUBLE "Set to ON to compute in 64 bit, as N++2 always did, instead of 32 bit." OFF )
+IF ( NPP2_DOUBLE )
+  TARGET_COMPILE_DEFINITIONS(npp2 PUBLIC NPP2_DOUBLE)  # programs using the library must be compiled with the same definition
+ENDIF()
+
 INSTALL(FILES ${core_headers} ${util_headers} ${advanced_headers} ${deep_headers} DESTINATION include/NPP2)
 
 INSTALL(TARGETS npp2 

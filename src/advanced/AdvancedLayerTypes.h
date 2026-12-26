@@ -68,10 +68,10 @@ namespace NPP2 {
      * calculation of the neurons' activations for each individual unit by a cross
      * entropy version that considers activations of all neurons to determine the
      * activation of each indvidual unit. */
-    void forwardPass(FTYPE *input, int copy=0); 
+    void forwardPass(FTYPE *input, int copy=0, int rows=1); 
     /** replaces the 'standard' back-propagation of errors in order to match
      * the cross-entropy activation in the forward pass. */
-    void backwardPass(FTYPE *dedo, int copy=0);
+    void backwardPass(FTYPE *dedo, int copy=0, int rows=1);
     
     MultimodalCrossEntropyOutputLayer();
     MultimodalCrossEntropyOutputLayer(Net* net, int layerId, const LayerArguments* args);
@@ -120,8 +120,8 @@ namespace NPP2 {
 
     std::vector<Connection> connections; ///< list off all connection to this layer
     
-    void forwardPass(FTYPE *input, int copy=0);  
-    void backwardPass(FTYPE *dedo, int copy=0);
+    void forwardPass(FTYPE *input, int copy=0, int rows=1);  
+    void backwardPass(FTYPE *dedo, int copy=0, int rows=1);
     void updateWeights(int numCopies=0);
     void connectLayer(const BasicLayerType* previousLayer);
     void initWeights(int mode, FTYPE range);

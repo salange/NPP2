@@ -97,7 +97,7 @@ UpdateFunction* RPROP::clone() const
 
 void RPROP::operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variables)
 {
-  register double direction, update_value, dEdwl;
+  FTYPE direction, update_value, dEdwl;
   
   update_value = variables[0];
       
