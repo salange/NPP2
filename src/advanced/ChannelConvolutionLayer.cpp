@@ -57,9 +57,17 @@ using namespace std;
 // NPP_AUTO: from this number of weights per kernel on (maps of the wide side
 // times kernelSize^2), and with at least this many maps on the narrow side,
 // the matrix product is used instead of the loops. Measured on an AMD EPYC
-// 9B45 with OpenBLAS; with the reference BLAS the loops are always faster.
-static const int MATRIX_FROM_KERNEL_WEIGHTS = 200;
+// 9B45 with OpenBLAS 0.3.20: there the matrix product is 1.2 to 5.6 times
+// faster from these sizes on, and up to 4 times slower below them. With the
+// reference BLAS the loops are always as fast or faster: build with
+// -DNPP2_AUTO_MATRIX=OFF then, and NPP_AUTO always takes the loops.
+static const int MATRIX_FROM_KERNEL_WEIGHTS = 32;
 static const int MATRIX_FROM_MAPS = 8;
+#ifdef NPP2_AUTO_LOOPS
+static const bool AUTO_MAY_USE_MATRIX = false;
+#else
+static const bool AUTO_MAY_USE_MATRIX = true;
+#endif
 
 #define NPP2_RESTRICT __restrict__
 
@@ -201,7 +209,8 @@ void ChannelConvolutionLayer::connectLayer(const BasicLayerType* previous)
   dEdw.assign((size_t)numWeights * (numCopies+1), 0.);  // n-copies, used by the n-threads to accumulate deriv. for patterns
 
   useMatrix = product == NPP_MATRIX ||
-              (product == NPP_AUTO && geometry.kernelWeights() >= MATRIX_FROM_KERNEL_WEIGHTS && geometry.narrowChannels >= MATRIX_FROM_MAPS);
+              (product == NPP_AUTO && AUTO_MAY_USE_MATRIX && 
+               geometry.kernelWeights() >= MATRIX_FROM_KERNEL_WEIGHTS && geometry.narrowChannels >= MATRIX_FROM_MAPS);
   if (useMatrix) {
     unfolded.assign((size_t)geometry.kernelWeights() * geometry.places() * (numCopies+1), 0.);
   }

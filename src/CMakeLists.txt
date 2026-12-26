@@ -67,6 +67,11 @@ IF ( NPP2_DOUBLE )
   TARGET_COMPILE_DEFINITIONS(npp2 PUBLIC NPP2_DOUBLE)  # programs using the library must be compiled with the same definition
 ENDIF()
 
+OPTION( NPP2_AUTO_MATRIX "Lets convolution layers with many weights per kernel use a BLAS matrix product when they choose themselves (NPP_AUTO). Set to OFF when linking the slow reference BLAS: there the loops are faster." ON )
+IF ( NOT NPP2_AUTO_MATRIX )
+  TARGET_COMPILE_DEFINITIONS(npp2 PRIVATE NPP2_AUTO_LOOPS)
+ENDIF()
+
 INSTALL(FILES ${core_headers} ${util_headers} ${advanced_headers} ${deep_headers} DESTINATION include/NPP2)
 
 INSTALL(TARGETS npp2 

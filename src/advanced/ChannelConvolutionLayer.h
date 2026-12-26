@@ -47,7 +47,7 @@ namespace NPP2 {
   enum ConvolutionProduct {
     NPP_LOOPS=0,   ///< loops over the rows of the maps
     NPP_MATRIX,    ///< unfold the inputs under every place of a kernel into a matrix (im2col) and use one BLAS matrix product
-    NPP_AUTO       ///< NPP_MATRIX for layers with many weights per kernel, NPP_LOOPS for the others
+    NPP_AUTO       ///< NPP_MATRIX for layers with at least 32 weights per kernel and 8 maps, NPP_LOOPS for the others (always, when built with -DNPP2_AUTO_MATRIX=OFF)
   };
 
   /** A convolution layer with channels: the layer consists of several maps
