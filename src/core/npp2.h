@@ -57,7 +57,8 @@ namespace NPP2 {
   };
     
 
-  enum ActivationType { NPP_LOGISTIC=0, NPP_LINEAR };
+  enum ActivationType { NPP_LOGISTIC=0, NPP_LINEAR, NPP_RELU };
+  enum InitType { NPP_UNIFORM=0, NPP_GLOROT=2 };  ///< modes of Net::initWeights. 1 is n++'s mode with all biases at zero, which N++2 does not have.
   enum UpdateType { NPP_RPROP=0, NPP_ADAM };   ///< update functions of Net::setUpdateFunc
   
   /** Parallel implementation of a multi-layer perceptron providing
@@ -187,7 +188,7 @@ namespace NPP2 {
      * modifies the activation function of the neurons of an individual layer.
      * The standard activation function is the sigmoid.
      * \param layerNo number of layer that should be modified
-     * \param actId id of the activation function
+     * \param actId id of the activation function: NPP_LOGISTIC, NPP_LINEAR or NPP_RELU
      */
     void setLayerActivationFunction(int layerNo, int actId);
     
@@ -200,10 +201,10 @@ namespace NPP2 {
     
     /**
      * initializes the weights of the connections
-     * \param mode type of initialization
-     * \param range range of the weights used during random initialization
+     * \param mode type of initialization. NPP_GLOROT (default): after Glorot and Bengio, evenly from a range that shrinks with the sizes of the two layers a weight connects, +-sqrt(6 / (units before + units after)), and all biases zero. NPP_UNIFORM: all weights and biases evenly from -range to range, as N++2 always did.
+     * \param range range of the weights for NPP_UNIFORM
      */
-    void initWeights(int mode, FTYPE range);
+    void initWeights(int mode=NPP_GLOROT, FTYPE range=0);
  
 /*@}*/  
 #ifdef __APPLE__

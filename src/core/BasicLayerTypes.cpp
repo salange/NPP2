@@ -62,9 +62,14 @@ void BasicLayerType::setActivationFunction(int actId)
       this->act_f = linear;
       this->deriv_f = linear_deriv;
     } break;
+    case NPP_RELU: {
+      this->actId = NPP_RELU;
+      this->act_f = relu;
+      this->deriv_f = relu_deriv;
+    } break;
     case NPP_LOGISTIC:
     default: {
-      this->actId = NPP_LOGISTIC; // everything != NPP_LINEAR is mapped to NPP_LOGISTIC
+      this->actId = NPP_LOGISTIC; // everything else is mapped to NPP_LOGISTIC
       this->act_f = logistic;
       this->deriv_f = logistic_deriv;
     } break;
@@ -134,6 +139,10 @@ void BasicLayerType::initLayer()
     else if (actId == NPP_LINEAR) {
       act_f = linear;
       deriv_f = linear_deriv;
+    }
+    else if (actId == NPP_RELU) {
+      act_f = relu;
+      deriv_f = relu_deriv;
     }
     else {
       cerr << "Unknown activation function: " << actId << endl;

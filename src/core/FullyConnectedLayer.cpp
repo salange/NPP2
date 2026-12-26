@@ -154,6 +154,15 @@ void FullyConnectedLayer::initWeights(int mode, FTYPE range)
       weights[i] = (FTYPE)((2.0 * range * drand48()) -range);
     }
   }
+  else if(mode == NPP_GLOROT){ // after Glorot and Bengio: the range shrinks with the sizes of both layers, all biases = 0.0
+    double limit = sqrt(6. / (previousDim + numUnits));
+    for (int to=0; to < numUnits; to++) {
+      weights[(previousDim+1)*to] = (FTYPE) 0;
+      for (int from=1; from < previousDim+1; from++) {
+        weights[(previousDim+1)*to+from] = (FTYPE)((2.0 * limit * drand48()) -limit);
+      }
+    }
+  }
   else if(mode == 1){ /* all biases = 0.0 */
     /*
      for(i=topo_data.in_count+1;i<=topo_data.unit_count;i++){ 

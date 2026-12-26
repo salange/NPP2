@@ -359,6 +359,15 @@ void IndividuallyConnectedLayer::initWeights(int mode, FTYPE range)
       weights[i] = (FTYPE)((2.0 * range * drand48()) -range);
     }
   }
+  else if(mode == NPP_GLOROT){ // after Glorot and Bengio, with the average number of connections into a unit of this layer and out of a unit of the previous one. all biases = 0.0
+    double limit = sqrt(6. / (connections.size() / (double)numUnits + connections.size() / (double)net->layers[layerId-1]->numUnits));
+    for(unsigned int i=0; i < weights.size(); i++) {
+      weights[i] = (FTYPE)((2.0 * limit * drand48()) -limit);
+    }
+    for(unsigned int i=0; i < connections.size(); i++) {
+      if (connections[i].from == 0) weights[connections[i].index] = (FTYPE) 0;
+    }
+  }
   else if(mode == 1){ /* all biases = 0.0 */
     /*
      for(i=topo_data.in_count+1;i<=topo_data.unit_count;i++){ 

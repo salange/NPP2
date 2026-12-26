@@ -80,6 +80,18 @@ namespace NPP2 {
     return((1.0 - output) * output);  // hack: after forward pass output equals logistic(netin)
   }
     
+  /** rectified linear function (ReLU) */
+  inline FTYPE relu(FTYPE x)
+  {
+    return(x > 0 ? x : (FTYPE) 0);
+  }
+
+  /** derivative of the rectified linear function */
+  inline FTYPE relu_deriv(FTYPE output, FTYPE netin)
+  {
+    return(output > 0 ? 1.0 : 0.0);
+  }
+
   /** linear (id) function */
   inline FTYPE linear(FTYPE x)
   {

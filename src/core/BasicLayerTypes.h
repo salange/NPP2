@@ -154,7 +154,7 @@ namespace NPP2 {
     FTYPE* dEdnet;          ///< vector holdign the partial derivatives for the net input of each neuron.
     FTYPE* out;             ///< activation (output) of each neuron.
     FTYPE* netin;           ///< net input to each neuron.
-    int actId;              ///< identifies which activation function (linear, logistic) to use for all the units in this layer.
+    int actId;              ///< identifies which activation function (linear, logistic, relu) to use for all the units in this layer.
     
     FTYPE (*act_f)(FTYPE); ///< activation function
     FTYPE (*deriv_f)(FTYPE, FTYPE); ///< derivative of the activation function
@@ -209,7 +209,7 @@ namespace NPP2 {
     virtual void connectLayer(const BasicLayerType* previousLayer)=0;
 
     /** initializes the weights of the connections. 
-     * \param mode  presently, must be 0 (uniform random-initialization)
+     * \param mode  NPP_UNIFORM (values from -range to range) or NPP_GLOROT (range from the sizes of the layers, biases zero)
      * \param range values will be from -range to range */
     virtual void initWeights(int mode, FTYPE range)=0;
     
@@ -217,7 +217,7 @@ namespace NPP2 {
      * update. */
     virtual void setUpdateFunction(const UpdateFunction* updateFunction)=0;
     /** sets the activation function that is used by all of this layer's neurons. 
-     * \param actId either NPP_LINEAR or NPP_LOGISTIC . */ 
+     * \param actId NPP_LOGISTIC, NPP_LINEAR or NPP_RELU . */
     virtual void setActivationFunction(int actId);
     
     /** serializes this layer to the given output stream. */

@@ -12,8 +12,8 @@ History of N++2
 2012-2014  Small fixes by Julian Schmid and Manuel Blum.
 2026       Modernization. First only what current compilers need (CMake 3.10
            or newer, C++17). Then four changes that make the training 51 to
-           63 times faster, each of them a switch, and the update rule Adam:
-           see below.
+           63 times faster, each of them a switch. Then the update rule Adam,
+           ReLU units and Glorot's starting weights: see below.
 
 This is the modernized version. To use the original version, check out one
 of these two tags:
@@ -138,6 +138,49 @@ needs 53 epochs and 4.9 s and ends at 26 after 60 epochs.
   mini-batch. N++2 used to let thread i go on for i more patterns, so that
   patterns at the border were also used in the next mini-batch.
 - Net::saveNet writes the update rule, so a loaded net keeps it.
+
+Since December 2026 n++2 also has rectified linear units (ReLU) and the
+starting weights of Glorot and Bengio:
+
+  net.setLayerActivationFunction(layer, NPP_RELU);  // the default stays
+                                                    // NPP_LOGISTIC
+  net.initWeights();                    // Glorot's weights, the default
+  net.initWeights(NPP_UNIFORM, 0.02);   // evenly from -0.02 to 0.02, as
+                                        // n++2 always did
+
+Glorot's weights are drawn evenly from a range that shrinks with the sizes
+of the two layers a weight connects, +-sqrt(6 / (units before + units
+after)), and all biases start at zero. Programs that call
+initWeights(0, range) keep the even range: 0 is NPP_UNIFORM.
+
+On the two nets from above, with RProp on all patterns and 48 threads. The
+autoencoder keeps logistic units in its output layer:
+
+  4800-512-64-1                    seconds    Validation error
+  Hidden units, starting weights   per epoch  below 40 mm after
+  -------------------------------  ---------  -------------------
+  logistic, evenly from +-0.02     0.035      189 epochs, 6.6 s
+  logistic, Glorot                 0.035      123 epochs, 4.3 s
+  ReLU, evenly from +-0.02         0.035      114 epochs, 3.9 s
+  ReLU, Glorot                     0.035      100 epochs, 3.5 s
+
+  4800-512-64-512-4800             seconds    Validation error
+  Hidden units, starting weights   per epoch  below 30 after
+  -------------------------------  ---------  -------------------
+  logistic, evenly from +-0.02     0.092      53 epochs, 4.9 s
+  logistic, Glorot                 0.092      30 epochs, 2.8 s
+  ReLU, evenly from +-0.02         0.092      50 epochs, 4.6 s
+  ReLU, Glorot                     0.092      13 epochs, 1.2 s
+
+- An epoch with ReLU units takes as long as one with logistic units: the
+  time goes into the matrix products, not into the units. What ReLU units
+  and Glorot's weights save are epochs.
+- With Adam on 128 patterns per update the autoencoder with ReLU units and
+  Glorot's weights is below 30 after the first epoch (0.85 s) and at 16
+  after 30 epochs; with logistic units and the even range it needs 4 epochs
+  (3.4 s) and ends at 19.
+- These are single runs. On the depth net with Adam the four settings end
+  between 29 and 37 mm after 30 epochs, in no clear order.
 
 The latest (development) version of N++2 can be downloaded from GitHub:
 git clone https://github.com/salange/NPP2
