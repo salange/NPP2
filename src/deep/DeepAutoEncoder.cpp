@@ -144,7 +144,7 @@ void DeepAutoEncoder::pretrain(const PatternSet& patterns, int numMiniBatches, c
     for (int p=0; p < localPattern.pattern_count; p++) { // propagte every pattern through the network and create a new training pattern for the next layer by storing activations of the inner hidden layer. The next inner layers will be trained on reproducing these exact activations. 
       net.forwardPass(localPattern.input[p], net.outVec);
       delete [] localPattern.input[p];   // delete old input pattern
-      localPattern.input[p] = new double[newSize]; // create new with appropriate size
+      localPattern.input[p] = new FTYPE[newSize]; // create new with appropriate size
       for (int neuron=0; neuron < newSize; neuron++) {
         assert(net.layers[1]->out[0] == 1.);
         localPattern.input[p][neuron] = net.layers[1]->out[neuron+1];

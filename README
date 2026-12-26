@@ -25,6 +25,54 @@ networks in n++2 is different. On a dual quad-core CPU with two threads
 per core (16 threads in parallel) n++2 is about 27 times faster than the
 original n++.
 
+Since December 2026 the training is 53 to 64 times faster than n++2 itself
+was before. Four changes brought this. Each of them is a switch, so that the
+old behaviour can be set again and every combination can be compared. The
+defaults are the fast settings:
+
+  Step                             Switch                     Default  As before
+  -------------------------------  -------------------------  -------  ---------
+  1. 32 bit instead of 64 bit      cmake -DNPP2_DOUBLE=       OFF      ON
+  2. Whole matrices: several       Net::batchRows             128      1
+     patterns per BLAS call
+  3. Weight update in threads      Net::threadedUpdate        true     false
+  4. No derivative for the net's   Net::skipInputDerivative   true     false
+     input during training
+
+Seconds per training epoch, each step on top of the one before:
+
+                                   4800-512-64-1          4800-512-64-512-4800
+                                   seconds  step  total   seconds  step  total
+  -------------------------------  -------  ----  -----   -------  ----  -----
+  n++2 as it was                   2.21           1x      4.92           1x
+  1. 32 bit                        1.09     2.0x  2.0x    2.35     2.1x  2.1x
+  2. Whole matrices                0.078    14x   29x     0.154    15x   32x
+  3. Weight update in threads      0.051    1.5x  44x     0.109    1.4x  45x
+  4. No derivative for the input   0.035    1.5x  64x     0.093    1.2x  53x
+  PyTorch 2.14, 32 bit, same CPU   0.046                  0.190
+
+Measured with 48 threads on an AMD EPYC 9B45, linked to OpenBLAS 0.3.20
+with its AVX-512 kernel and one BLAS thread per n++2 thread: fully connected
+layers of logistic units, RProp with all 9,722 patterns of 4,800 inputs per
+step. All settings learn the same curve.
+
+- Whole matrices need an optimized BLAS library that knows the processor.
+  OpenBLAS 0.3.20 does not know the EPYC 9B45 and falls back to a kernel
+  without AVX. Then all four steps together bring only 25x (0.090 s) and
+  21x (0.228 s). OPENBLAS_CORETYPE=SKYLAKEX selects the AVX-512 kernel used
+  above, HASWELL the AVX2 kernel (0.047 s and 0.123 s). OPENBLAS_VERBOSE=2
+  shows which kernel is in use. With the reference BLAS the four steps bring
+  4x (0.62 s) and 3.2x (1.51 s).
+- Net::batchRows must be set before the layers are created. Every thread
+  keeps that many patterns per layer in memory. 64 patterns are about 30 %
+  slower than 128, 256 are 7 to 8 % faster, more bring nothing.
+- A program must be compiled with the same NPP2_DOUBLE as the library.
+  Programs built by cmake together with the library get it from the target
+  npp2.
+- The sparse layer types (IndividuallyConnectedLayer, ConvolutionLayer) and
+  the MultimodalCrossEntropyOutputLayer still propagate one pattern after
+  the other, and Net::test does as well.
+
 The latest (development) version of N++2 can be downloaded from GitHub:
 git clone https://github.com/salange/NPP2
 N++2 comes under the BSD licence. Feel free to use, modify and redistribute.

@@ -13,6 +13,7 @@
 #include<string.h>
 #include<stdlib.h>
 #include<string>
+#include "functions.h"
 
 namespace NPP2 {
 
@@ -37,8 +38,8 @@ namespace NPP2 {
     int input_count;        ///< dimension of input vectors
     int target_count;       ///< dimension of target vectors
     char **name;            ///< list of names (each pattern can have a name)
-    double **input;         ///< list of input patterns. Each entry is a vector. 
-    double **target;        ///< list of taget patterns.
+    FTYPE **input;          ///< list of input patterns. Each entry is a vector. 
+    FTYPE **target;         ///< list of taget patterns.
   
     /** Default constructor for constructing an empty pattern set. */
     PatternSet(void);

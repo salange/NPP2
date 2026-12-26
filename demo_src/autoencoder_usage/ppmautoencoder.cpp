@@ -77,7 +77,7 @@ static void skip(istream& in)
 }
 
 /** reads in a portable pixmap. can handle both, binary and ascii format. */
-bool readGrayMap(const string filename, double** imageBuf, int* width, int* height)
+bool readGrayMap(const string filename, FTYPE** imageBuf, int* width, int* height)
 {
   std::ifstream file(filename.c_str());
   if (!file) {
@@ -115,8 +115,8 @@ bool readGrayMap(const string filename, double** imageBuf, int* width, int* heig
   
   unsigned char buf[*width * *height];
   unsigned char* ptr = &buf[0]; 
-  if (*imageBuf == 0) *imageBuf = new double [*width * *height];
-  double* image = *imageBuf;
+  if (*imageBuf == 0) *imageBuf = new FTYPE [*width * *height];
+  FTYPE* image = *imageBuf;
   
   double maxColD = maxCol;
   file.read(reinterpret_cast<char*>(&buf[0]), *width * *height);
@@ -137,7 +137,7 @@ PatternSet* createPatternSetFromPPMS(const vector<string>& filenames, int start,
 {
   const double MAX_DATA = 255.;
   
-  double *image=0;
+  FTYPE *image=0;
   int width, height;
   
   if (!readGrayMap(filenames[start], &image, &width, &height)) {
@@ -150,16 +150,16 @@ PatternSet* createPatternSetFromPPMS(const vector<string>& filenames, int start,
   pattern->pattern_count = (filenames.size()-start+(step-1)) / step;
   pattern->input_count = width*height;
   pattern->target_count = 2;
-  pattern->input = new double* [pattern->pattern_count];
-  pattern->target = new double* [pattern->pattern_count];
+  pattern->input = new FTYPE* [pattern->pattern_count];
+  pattern->target = new FTYPE* [pattern->pattern_count];
   
   
   unsigned int i; int pc=0;
   for (i=start, pc=0; i < filenames.size(); i+=step, pc++) {
     assert (pc < pattern->pattern_count);
     for (int c=0; c <= copies; c++) {
-      pattern->input[pc*(copies+1)+c] = new double[pattern->input_count];
-      pattern->target[pc*(copies+1)+c] = new double[pattern->target_count];
+      pattern->input[pc*(copies+1)+c] = new FTYPE[pattern->input_count];
+      pattern->target[pc*(copies+1)+c] = new FTYPE[pattern->target_count];
     }
     readGrayMap(filenames[i], &pattern->input[pc*(copies+1)], &width, &height);
     assert (width * height == pattern->input_count);

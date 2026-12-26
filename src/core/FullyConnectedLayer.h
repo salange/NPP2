@@ -65,9 +65,10 @@ namespace NPP2 {
     int previousDim;  ///< dimension of the previous layer. The total number of connections is given by multiplying the previous layer's dimension with this layer's dimension.
     
   
-    void forwardPass(FTYPE *input, int copy=0);  
-    void backwardPass(FTYPE *dedo, int copy=0);
+    void forwardPass(FTYPE *input, int copy=0, int rows=1);  
+    void backwardPass(FTYPE *dedo, int copy=0, int rows=1);
     void updateWeights(int numCopies=0);
+    void updateUnits(int first, int end, int numCopies); ///< updates the weights to a part of the units. Used by the threads of updateWeights.
     void connectLayer(const BasicLayerType* previousLayer);
     
     void initWeights(int mode, FTYPE range);
