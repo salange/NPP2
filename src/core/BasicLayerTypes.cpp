@@ -78,6 +78,48 @@ void BasicLayerType::setActivationFunction(int actId)
 
 
 
+// The loops below call the same inline functions as act_f and deriv_f point
+// to, so the values are the same. A layer whose pointers were set by hand to
+// something else than its actId says is still served through the pointers.
+
+void BasicLayerType::activate(const FTYPE* netin, FTYPE* out, int count) const
+{
+  if (actId == NPP_LOGISTIC && act_f == logistic) {
+    for (int i=0; i < count; i++) out[i] = logistic(netin[i]);
+  }
+  else if (actId == NPP_RELU && act_f == relu) {
+    for (int i=0; i < count; i++) out[i] = relu(netin[i]);
+  }
+  else if (actId == NPP_LINEAR && act_f == linear) {
+    for (int i=0; i < count; i++) out[i] = netin[i];
+  }
+  else {
+    for (int i=0; i < count; i++) out[i] = act_f(netin[i]);
+  }
+}
+
+void BasicLayerType::derive(FTYPE* dEdo, const FTYPE* out, const FTYPE* netin, FTYPE* dEdnet, int count) const
+{
+  if (actId == NPP_LOGISTIC && deriv_f == logistic_deriv) {
+    for (int i=0; i < count; i++) dEdnet[i] = dEdo[i] * logistic_deriv(out[i], netin[i]);
+  }
+  else if (actId == NPP_RELU && deriv_f == relu_deriv) {
+    for (int i=0; i < count; i++) dEdnet[i] = dEdo[i] * relu_deriv(out[i], netin[i]);
+  }
+  else if (actId == NPP_LINEAR && deriv_f == linear_deriv) {
+    for (int i=0; i < count; i++) dEdnet[i] = dEdo[i] * linear_deriv(out[i], netin[i]);
+  }
+  else {
+    for (int i=0; i < count; i++) dEdnet[i] = dEdo[i] * deriv_f(out[i], netin[i]);
+  }
+  memset(dEdo, 0, sizeof(FTYPE) * count);
+}
+
+bool BasicLayerType::patternError(const FTYPE*, int, int, bool, double&)
+{
+  return false;
+}
+
 BasicLayerType::BasicLayerType(Net* net, int layerId, const LayerArguments* args)
 : identifer("BasicLayerType"), net(net), layerId(layerId), firstUnitId(0), numWeights(0), updateFunction(0)
 {

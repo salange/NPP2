@@ -179,6 +179,17 @@ void FullyConnectedLayer::initWeights(int mode, FTYPE range)
 
 void FullyConnectedLayer::forwardPass(FTYPE *input, int copy, int rows)
 {
+  netInputs(input, copy, rows);
+  int pos = copyPos(copy);
+  for (int r=0; r < rows; r++, pos += numUnits+1) {
+    activate(&netin[pos+1], &out[pos+1], numUnits);
+  }
+}
+
+// the net inputs of all units for the given number of patterns: one matrix
+// product. Also used by layers that only differ in their activation.
+void FullyConnectedLayer::netInputs(FTYPE *input, int copy, int rows)
+{
   int pos = copyPos(copy);
   if (rows == 1) {
     CBLAS(gemv) (CblasRowMajor, CblasNoTrans, numUnits, previousDim+1,    // M = Ausgabevektor mit netins. N = Eingabevektor mit Ausgabe der vorherigen Schicht (+1 Bias-Neuron)
@@ -188,22 +199,13 @@ void FullyConnectedLayer::forwardPass(FTYPE *input, int copy, int rows)
     CBLAS(gemm) (CblasRowMajor, CblasNoTrans, CblasTrans, rows, numUnits, previousDim+1,       // netin = input * weights^T: a row of netins per pattern. input has the outputs of the previous layer (+1 Bias-Neuron) in its rows
                  1., input, previousDim+1, weights, previousDim+1, 0., &netin[pos+1], numUnits+1); // +1 skips the bias column of netin
   }
-  for (int r=0; r < rows; r++, pos += numUnits+1) {
-    for (int i=1; i <= numUnits; i++) {
-      out[pos+i] = act_f(netin[pos+i]);
-    }
-  }
 }
 
 void FullyConnectedLayer::backwardPass(FTYPE *dedout, int copy, int rows)
 {
   int pos = copyPos(copy);
-  int posWeightMatrices = copy*(previousDim+1) * numUnits; // this points to the correct copy of the weights matrices and the corresponding derivatives
   for (int r=0, p=pos; r < rows; r++, p += numUnits+1) {
-    for (int i=1; i <= numUnits; i++) {
-      dEdnet[p+i] = dEdo[p+i] * deriv_f(out[p+i], netin[p+i]);
-      dEdo[p+i] = (FTYPE) 0;
-    }
+    derive(&dEdo[p+1], &out[p+1], &netin[p+1], &dEdnet[p+1], numUnits);
     if (getLayerType() == INPUT_LAYER && dedout) {
       memcpy(dedout + r*(numUnits+1), &(dEdnet[p+1]), sizeof (FTYPE) * numUnits);
     }
@@ -211,6 +213,15 @@ void FullyConnectedLayer::backwardPass(FTYPE *dedout, int copy, int rows)
   if (getLayerType() == INPUT_LAYER) {
     return; // ready. Otherwise calc derivs for weights and output of previous layer.
   }
+  backwardProducts(dedout, copy, rows);
+}
+
+// given dEdnet of the given number of patterns: sums the derivatives for the
+// weights and calculates those for the outputs of the previous layer.
+void FullyConnectedLayer::backwardProducts(FTYPE *dedout, int copy, int rows)
+{
+  int pos = copyPos(copy);
+  int posWeightMatrices = copy*(previousDim+1) * numUnits; // this points to the correct copy of the weights matrices and the corresponding derivatives
   FTYPE* previousOut = &net->layers[layerId-1]->out[net->layers[layerId-1]->copyPos(copy)];
   if (rows == 1) {
     CBLAS(gemm)(CblasRowMajor, CblasNoTrans, CblasNoTrans, numUnits, previousDim+1, 1, 1., &dEdnet[pos+1], 1, 

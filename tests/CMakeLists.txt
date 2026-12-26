@@ -11,11 +11,13 @@ IF(NOT GTest_FOUND)
   FetchContent_MakeAvailable(googletest)
 ENDIF()
 
-add_executable(npp2_tests regression_tests.cpp)
+add_executable(npp2_tests regression_tests.cpp convolution_tests.cpp crossentropy_tests.cpp)
 add_dependencies(npp2_tests npp2)
 
-target_include_directories(npp2_tests PRIVATE ${NPP2_SOURCE_DIR}/core ${NPP2_SOURCE_DIR}/util ${NPP2_SOURCE_DIR}/advanced)
-target_link_libraries(npp2_tests npp2 GTest::gtest_main cblas pthread)
+target_include_directories(npp2_tests PRIVATE ${NPP2_SOURCE_DIR}/core ${NPP2_SOURCE_DIR}/util ${NPP2_SOURCE_DIR}/advanced ${NPP2_SOURCE_DIR}/deep)
+# N++2's demos link "cblas". Where the BLAS has another name: -DNPP2_BLAS=<library>
+set(NPP2_BLAS "cblas" CACHE STRING "BLAS library the tests link")
+target_link_libraries(npp2_tests npp2 GTest::gtest_main ${NPP2_BLAS} pthread)
 
 include(GoogleTest)
 gtest_discover_tests(npp2_tests)

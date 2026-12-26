@@ -462,9 +462,8 @@ double Net::trainPatterns(const PatternSet* pattern, int first, int end, int ste
     
     for (int r=0; r < rows; r++) {
       int pos = last->copyPos(copy) + r*(topoData.outCount+1) + 1;
-      for (int d=0; d < topoData.outCount; d++) {
-        tss += errorFunction->error(last->out[pos+d], target[r][d]);
-        last->dEdo[pos+d] = errorFunction->deriv(last->out[pos+d], target[r][d]); // the partial derviative for the output: dE/do = (o-t) 
+      if (!last->patternError(target[r], copy, r, true, tss)) {  // an output layer may know its error itself
+        errorFunction->pattern(&last->out[pos], target[r], &last->dEdo[pos], topoData.outCount, tss); // the error and the partial derviative for the output: dE/do = (o-t) 
       }
     }
     
@@ -522,8 +521,10 @@ Error Net::test(const PatternSet* pattern, int threads, bool id, const ErrorFunc
       FTYPE* target = id ? pattern->input[i] : pattern->target[i];
       
       int outI=-1, targetI=-1; double targetMax=0., outMax=0.;
+      if (!layers[topoData.layerCount-1]->patternError(target, 0, 0, false, error.regrError)) {
+        errorFunction->pattern(outVec, target, 0, topoData.outCount, error.regrError);
+      }
       for (int d=0; d < topoData.outCount; d++) {
-        error.regrError += errorFunction->error(outVec[d], target[d]);
         if (outVec[d] >= outMax) {
           outMax = outVec[d];
           outI = d;
@@ -578,8 +579,10 @@ void Net::testWorker(WorkerData* arg)
     FTYPE* target = arg->trainId ? arg->pattern->input[i] : arg->pattern->target[i];
     
     int outI=-1, targetI=-1; double targetMax=0., outMax=0.;
+    if (!layers[topoData.layerCount-1]->patternError(target, arg->thread+1, 0, false, arg->tss)) {
+      arg->errorFunction->pattern(&outVec[pos], target, 0, topoData.outCount, arg->tss);
+    }
     for (int d=0; d < topoData.outCount; d++) {
-      arg->tss += arg->errorFunction->error(outVec[pos+d], target[d]); 
       if (outVec[pos+d] >= outMax) {  // the outputs of this thread's copy, not of the first copy
         outMax = outVec[pos+d];
         outI = d;

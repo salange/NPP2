@@ -8,6 +8,11 @@ IF(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
 ENDIF(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
 
 set(CMAKE_CXX_FLAGS_RELEASE " -Wall -O2")
+
+OPTION( NPP2_NATIVE "Set to ON to compile for the processor of this machine with -O3 -march=native. Faster loops, but the library then only runs on processors of that kind." OFF )
+IF ( NPP2_NATIVE )
+  set(CMAKE_CXX_FLAGS_RELEASE " -Wall -O3 -march=native")
+ENDIF()
 set(CMAKE_CXX_FLAGS_DEBUG " -Wall -pg")
 
 set(NPP2_LIB "")

@@ -69,6 +69,8 @@ namespace NPP2 {
     void backwardPass(FTYPE *dedo, int copy=0, int rows=1);
     void updateWeights(int numCopies=0);
     void updateUnits(int first, int end, int numCopies); ///< updates the weights to a part of the units. Used by the threads of updateWeights.
+    void netInputs(FTYPE *input, int copy, int rows);    ///< the net inputs of the given number of patterns: the matrix product of forwardPass, without the activation function
+    void backwardProducts(FTYPE *dedo, int copy, int rows); ///< the matrix products of backwardPass, from dEdnet on
     void connectLayer(const BasicLayerType* previousLayer);
     
     void initWeights(int mode, FTYPE range);

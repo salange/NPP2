@@ -189,6 +189,12 @@ namespace NPP2 {
     virtual FTYPE error(FTYPE output, FTYPE target) const=0;
     /** given an output value and a target value, return dedo. */
     virtual FTYPE deriv(FTYPE output, FTYPE target) const=0;
+    /** the same for all count outputs of a pattern at once: adds their errors
+     * to total, one after the other, and writes the derivatives to dedo,
+     * unless dedo is 0. One call per pattern instead of two per output. The
+     * error functions of N++2 implement it without further virtual calls.
+     * The default calls error and deriv for each output. */
+    virtual void pattern(const FTYPE* output, const FTYPE* target, FTYPE* dedo, int count, double& total) const;
     
     virtual ~ErrorFunction() {}
   };
@@ -198,6 +204,7 @@ namespace NPP2 {
   public:
     virtual FTYPE error(FTYPE output, FTYPE target) const;
     virtual FTYPE deriv(FTYPE output, FTYPE target) const;    
+    virtual void pattern(const FTYPE* output, const FTYPE* target, FTYPE* dedo, int count, double& total) const;
   };
 
   /** The squared error as one shared object: what Net::train and Net::test
@@ -210,6 +217,7 @@ namespace NPP2 {
   public:
     virtual FTYPE error(FTYPE output, FTYPE target) const;
     virtual FTYPE deriv(FTYPE output, FTYPE target) const;    
+    virtual void pattern(const FTYPE* output, const FTYPE* target, FTYPE* dedo, int count, double& total) const;
   };
   
   /** Error function that is better suited for classification (0 / 1). */
@@ -217,6 +225,7 @@ namespace NPP2 {
   public:
     virtual FTYPE error(FTYPE output, FTYPE target) const;
     virtual FTYPE deriv(FTYPE output, FTYPE target) const;    
+    virtual void pattern(const FTYPE* output, const FTYPE* target, FTYPE* dedo, int count, double& total) const;
   };
   
 }

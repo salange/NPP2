@@ -43,6 +43,9 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include <cassert>
+#include "ChannelConvolutionLayer.h"
+#include "FullyConnectedLayer.h"
 #include "npp2.h"
 #include <cstdlib>
 
@@ -110,3 +113,85 @@ Net* ConvolutionNetGenerator::generateNet(int targetDim, int secondLast) const
 }
 
 
+
+
+
+// /////////////////////////////////////////////////////////////////////////////
+// autoencoders of convolution layers with channels
+
+ChannelConvolutionNetGenerator::ChannelConvolutionNetGenerator(int width, int height, int channels, int numCopies)
+: activation(NPP_LOGISTIC), output(NPP_LOGISTIC), shareBias(true), product(NPP_AUTO), width(width), height(height), channels(channels), numCopies(numCopies)
+{
+  assert(width > 0 && height > 0 && channels > 0);
+}
+
+ChannelConvolutionNetGenerator::~ChannelConvolutionNetGenerator()
+{}
+
+void ChannelConvolutionNetGenerator::addConvolution(int channels, int kernelSize, int stepsize)
+{
+  Convolution convolution = { channels, kernelSize, stepsize };
+  convolutions.push_back(convolution);
+}
+
+void ChannelConvolutionNetGenerator::addHidden(int numUnits)
+{
+  hidden.push_back(numUnits);
+}
+
+Net* ChannelConvolutionNetGenerator::generateNet(int targetDim) const
+{
+  typedef ChannelConvolutionLayer::ChannelConvolutionLayerArguments ConvolutionArguments;
+  typedef FullyConnectedLayer::FullyConnectedLayerArguments FullArguments;
+  Net* net = new Net(numCopies);
+  
+  // encoder: the input, then the convolution layers. Remember the maps of
+  // every layer for the decoder.
+  struct Maps { int cols, rows, channels; };
+  vector<Maps> maps;
+  Maps input = { width, height, channels };
+  maps.push_back(input);
+  net->addLayer(new FullArguments(width, height * channels), true);
+  for (unsigned int i=0; i < convolutions.size(); i++) {
+    net->addLayer(new ConvolutionArguments(convolutions[i].channels, convolutions[i].kernelSize, convolutions[i].stepsize, 
+                                           maps.back().channels, shareBias, product), true);
+    BasicLayerType* layer = net->layers.back();
+    layer->connectLayer(net->layers[net->layers.size()-2]);
+    Maps here = { layer->numCols, layer->numRows / convolutions[i].channels, convolutions[i].channels };
+    maps.push_back(here);
+  }
+  
+  // fully connected: down to the code layer and up to the size of the last maps
+  vector<int> units(hidden);
+  units.push_back(targetDim);
+  for (int i=(int)hidden.size()-1; i >= 0; i--) {
+    units.push_back(hidden[i]);
+  }
+  for (unsigned int i=0; i < units.size(); i++) {
+    net->addLayer(new FullArguments(units[i], 1), true);
+    net->layers.back()->connectLayer(net->layers[net->layers.size()-2]);
+  }
+  if (convolutions.size()) {  // the counterpart of the last convolution layer is fully connected to the layer before it
+    net->addLayer(new FullArguments(maps.back().cols, maps.back().rows * maps.back().channels), true);
+    net->layers.back()->connectLayer(net->layers[net->layers.size()-2]);
+  }
+  
+  // decoder: the transposed layers, from the last convolution layer back to the input
+  for (int i=(int)convolutions.size()-1; i >= 0; i--) {
+    net->addLayer(new ConvolutionArguments(maps[i].cols, maps[i].rows, maps[i].channels, convolutions[i].kernelSize, convolutions[i].stepsize,
+                                           maps[i+1].channels, true, shareBias, product), true);
+    net->layers.back()->connectLayer(net->layers[net->layers.size()-2]);
+  }
+  if (!convolutions.size()) { // no convolution at all: a plain autoencoder
+    net->addLayer(new FullArguments(width, height * channels), true);
+    net->layers.back()->connectLayer(net->layers[net->layers.size()-2]);
+  }
+  
+  int last = net->getTopologyData().layerCount - 1;
+  for (int i=1; i < last; i++) {
+    net->setLayerActivationFunction(i, activation);
+  }
+  net->setLayerActivationFunction(last, output);
+  net->initWeights(NPP_GLOROT, 0);
+  return net;
+}

@@ -128,42 +128,31 @@ LayerArguments* MultimodalCrossEntropyOutputLayer::getArguments() const
 
 void MultimodalCrossEntropyOutputLayer::forwardPass(FTYPE *input, int copy, int rows)
 {
- for (int r=0; r < rows; r++, input += previousDim+1) { // one pattern after the other
   // procedure:
-  // first, calculate the net inputs to all neurons
-  // then, sum up all the activations of all neurons
+  // first, calculate the net inputs to all neurons of all patterns (one
+  //   matrix product, the same as in a fully connected layer)
+  // then, for each pattern, sum up all the activations of all neurons
   // finally, use the sum to "weight" the output of each individual neuron
+  netInputs(input, copy, rows);
   
-  int pos = copyPos(copy) + r*(numUnits+1);
-  double sum = 0.;
-  
-  // First: caclulate netinputs (using a BLAS matrix-vector operation)
-  CBLAS(gemv)( CblasRowMajor,// matrix comes in row-major encoding
-               CblasNoTrans, // do not transpose 
-               numUnits,     // M = dim of output vector (will hold net inputs)
-               previousDim+1,// N = dim of input (dim of previous layer +1 Bias-N.)
-               1., 
-               weights,      // weight matrix
-               previousDim+1,// lda is-in case of row-major-the number of columns  
-               input,        // input to this layer == output of previous layer
-               1, 
-               0., 
-               &netin[pos+1],// will be filled with result of operation 
-               1 );
-  
-  // exponentiate relative to the largest net input: the outputs are the
-  // same, but large net inputs no longer overflow (and give "not a number")
-  FTYPE largest = netin[pos+1];
-  for (int i=2; i <= numUnits; i++) {
-    if (netin[pos+i] > largest) largest = netin[pos+i];
+  for (int r=0; r < rows; r++) {
+    int pos = copyPos(copy) + r*(numUnits+1);
+    double sum = 0.;
+    
+    // exponentiate relative to the largest net input: the outputs are the
+    // same, but large net inputs no longer overflow (and give "not a number")
+    FTYPE largest = netin[pos+1];
+    for (int i=2; i <= numUnits; i++) {
+      if (netin[pos+i] > largest) largest = netin[pos+i];
+    }
+    for (int i=1; i <= numUnits; i++) { // then: sum up
+      out[pos+i] = exp(netin[pos+i] - largest);
+      sum += out[pos+i];
+    }
+    for (int i=1; i <= numUnits; i++) { // finally: calculate outputs
+      out[pos+i] /= sum;
+    }
   }
-  for (int i=1; i <= numUnits; i++) { // then: sum up
-    sum += exp(netin[pos+i] - largest);
-  }
-  for (int i=1; i <= numUnits; i++) { // finally: calculate outputs
-    out[pos+i] = exp(netin[pos+i] - largest) / sum;
-  }
- }
 }
 
 void MultimodalCrossEntropyOutputLayer::backwardPass(FTYPE *dedout, int copy, int rows)
@@ -173,44 +162,53 @@ void MultimodalCrossEntropyOutputLayer::backwardPass(FTYPE *dedout, int copy, in
     exit(1); ///< \todo : this better should throw an exception!
   }
   
- for (int r=0; r < rows; r++) { // one pattern after the other
-  int pos = copyPos(copy) + r*(numUnits+1);
-  int posWeightMatrices = copy*(previousDim+1) * numUnits;
-  
-  for (int i=1; i <= numUnits; i++) {
-    dEdnet[pos+i] = dEdo[pos+i];  // ATTENTION: expects (  o - t  )  in dEdo.    
-    dEdo[pos+i] = (FTYPE) 0;
+  for (int r=0; r < rows; r++) {
+    int pos = copyPos(copy) + r*(numUnits+1);
+    for (int i=1; i <= numUnits; i++) {
+      dEdnet[pos+i] = dEdo[pos+i];  // ATTENTION: expects (  o - t  )  in dEdo.    
+      dEdo[pos+i] = (FTYPE) 0;
+    }
   }
   
-  /* code that would be necessary, if this could also be used as input layer
-  if (getLayerType() == INPUT_LAYER) {
-    memcpy(dedout, &(dEdnet[pos+1]), sizeof (FTYPE) * numUnits);
-    return; // ready. Otherwise calc derivs for weights and output of previous layer.
-  } */
-  
-  // given dEdnet, now calculate partial derivatives for the individual weights.
-  // uses a blas matrix-matrix operation to achieve this (output will be a matrix).
-  CBLAS(gemm)( CblasRowMajor,            // Row-Major encoding of matrix
-               CblasNoTrans,             // no matrix needs
-               CblasNoTrans,             // to be transposed 
-               numUnits, 
-               previousDim+1, 
-               1, 
-               1., 
-               &dEdnet[pos+1],           // input matrix with dEdnet
-               1, 
-               &net->layers[layerId-1]->out[net->layers[layerId-1]->copyPos(copy) + r*(previousDim+1)],// input with activations (actually a vector, but used here as a matrix)
-               previousDim+1, 
-               1.,                       // in order to sum up over the pattern!
-               &dEdw[posWeightMatrices], // sum up in copy-th copy of dEdw
-               previousDim+1) ; 
-  
-  // now sum up the partial derivatives comming from different outgoing connections
-  // for each of the previous layer's neurons. This uses a BLAS 
-  // matrix-vector operation.
-  if (dedout) CBLAS(gemv)(CblasRowMajor, CblasTrans, numUnits, previousDim, 1., weights+1, previousDim+1, &dEdnet[pos+1], 1, 0., dedout + r*(previousDim+1), 1);  // skip bias
- }
+  // given dEdnet of all patterns, the derivatives for the weights and for the
+  // outputs of the previous layer are those of a fully connected layer.
+  backwardProducts(dedout, copy, rows);
 }
+
+// The cross-entropy of a pattern, calculated from the net inputs instead of
+// the outputs: -sum(t * (netin - logsum)), plus sum(t * log(t)) for targets
+// that are not 0 or 1, as MultimodalCrossEntropy has it. An output that rounds
+// to zero would give an infinite error; the net inputs never do. With this the
+// layer always reports the cross-entropy, whatever error function Net::train
+// or Net::test were given. The derivative for the net inputs is output minus
+// target, which backwardPass expects in dEdo.
+bool MultimodalCrossEntropyOutputLayer::patternError(const FTYPE* target, int copy, int row, bool derivative, double& total)
+{
+  if (getLayerType() != OUTPUT_LAYER) {
+    return false;
+  }
+  int pos = copyPos(copy) + row*(numUnits+1);
+  double largest = netin[pos+1];
+  for (int i=2; i <= numUnits; i++) {
+    if (netin[pos+i] > largest) largest = netin[pos+i];
+  }
+  double sum = 0.;
+  for (int i=1; i <= numUnits; i++) {
+    sum += exp(netin[pos+i] - largest);
+  }
+  double logsum = largest + log(sum);
+  for (int i=1; i <= numUnits; i++) {
+    double t = target[i-1];
+    if (t != 0.) {
+      total += - t * (netin[pos+i] - logsum) + t * log(t);
+    }
+    if (derivative) {
+      dEdo[pos+i] = out[pos+i] - target[i-1];
+    }
+  }
+  return true;
+}
+
 
 
 
@@ -262,9 +260,7 @@ void IndividuallyConnectedLayer::forwardPass(FTYPE *input, int copy, int rows)
     netin[pos+connections[i].to] += weights[connections[i].index] * input[connections[i].from];
   }
   
-  for (int i=1; i <= numUnits; i++) {
-    out[pos+i] = act_f(netin[pos+i]);
-  }
+  activate(&netin[pos+1], &out[pos+1], numUnits);
  }
 }
 
@@ -275,10 +271,7 @@ void IndividuallyConnectedLayer::backwardPass(FTYPE *dedout, int copy, int rows)
   int pos = copyPos(copy) + r*(numUnits+1);
 
   
-  for (int i=1; i <= numUnits; i++) {
-    dEdnet[pos+i] = dEdo[pos+i] * deriv_f(out[pos+i], netin[pos+i]);
-    dEdo[pos+i] = (FTYPE) 0;
-  }
+  derive(&dEdo[pos+1], &out[pos+1], &netin[pos+1], &dEdnet[pos+1], numUnits);
   
   if (getLayerType() == INPUT_LAYER) {
     if (dedout) memcpy(dedout + r*(numUnits+1), &(dEdnet[pos+1]), sizeof (FTYPE) * numUnits);

@@ -219,3 +219,34 @@ FTYPE MultimodalCrossEntropy::deriv(FTYPE output, FTYPE target) const
 }
 
 
+
+
+// the error of a whole pattern. The qualified calls are not virtual, so the
+// compiler can put the two small functions into the loop.
+#define NPP2_PATTERN_ERROR(Class)                                              \
+void Class::pattern(const FTYPE* output, const FTYPE* target, FTYPE* dedo, int count, double& total) const \
+{                                                                              \
+  if (dedo) {                                                                  \
+    for (int d=0; d < count; d++) {                                            \
+      total += Class::error(output[d], target[d]);                             \
+      dedo[d] = Class::deriv(output[d], target[d]);                            \
+    }                                                                          \
+  }                                                                            \
+  else {                                                                       \
+    for (int d=0; d < count; d++) {                                            \
+      total += Class::error(output[d], target[d]);                             \
+    }                                                                          \
+  }                                                                            \
+}
+
+NPP2_PATTERN_ERROR(SquaredError)
+NPP2_PATTERN_ERROR(UnimodalCrossEntropy)
+NPP2_PATTERN_ERROR(MultimodalCrossEntropy)
+
+void ErrorFunction::pattern(const FTYPE* output, const FTYPE* target, FTYPE* dedo, int count, double& total) const
+{
+  for (int d=0; d < count; d++) {
+    total += error(output[d], target[d]);
+    if (dedo) dedo[d] = deriv(output[d], target[d]);
+  }
+}

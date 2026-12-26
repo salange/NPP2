@@ -72,6 +72,10 @@ namespace NPP2 {
     /** replaces the 'standard' back-propagation of errors in order to match
      * the cross-entropy activation in the forward pass. */
     void backwardPass(FTYPE *dedo, int copy=0, int rows=1);
+    /** the cross-entropy of a pattern, calculated from the net inputs. As the
+     * output layer of a net, this layer always reports the cross-entropy to
+     * Net::train and Net::test, whatever error function they were given. */
+    bool patternError(const FTYPE* target, int copy, int row, bool derivative, double& total);
     
     MultimodalCrossEntropyOutputLayer();
     MultimodalCrossEntropyOutputLayer(Net* net, int layerId, const LayerArguments* args);

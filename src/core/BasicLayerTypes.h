@@ -200,6 +200,22 @@ namespace NPP2 {
      * appropriate learning method (e.g. backpropagation or RProp). */
     virtual void updateWeights(int numCopies=0)=0;
     
+    /** applies the activation function to count net inputs at once. The same
+     * values as calling act_f for each unit, but in one loop the compiler 
+     * can see through, instead of a call through a pointer per unit. */
+    void activate(const FTYPE* netin, FTYPE* out, int count) const;
+    /** the backward counterpart for count units at once: dEdnet becomes dEdo
+     * times the derivative of the activation function, and dEdo is cleared. */
+    void derive(FTYPE* dEdo, const FTYPE* out, const FTYPE* netin, FTYPE* dEdnet, int count) const;
+    
+    /** A layer that knows the error of its own outputs better than an error 
+     * function that only sees the outputs can calculate it here, when it is
+     * the output layer: it adds the error of the pattern in the given row of
+     * the given copy to total, writes the derivatives to its dEdo when asked
+     * to, and returns true. Then Net::train and Net::test use this instead of
+     * their error function. The default returns false and does nothing. */
+    virtual bool patternError(const FTYPE* target, int copy, int row, bool derivative, double& total);
+    
 
 #ifdef __APPLE__
 #pragma mark Initializing and handling the connection structure

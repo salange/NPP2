@@ -38,6 +38,8 @@
  *  Created by Sascha Lange on 25.11.08.
  */
 
+#include <vector>
+
 namespace NPP2 {
 
   class Net;
@@ -116,6 +118,47 @@ namespace NPP2 {
     bool shareBias;
     bool overlapping;
     int numReceptLayers;
+  };
+  
+  /** NetGenerator for deep autoencoders of ChannelConvolutionLayers: 
+   * convolution layers with channels in the encoder, fully connected layers
+   * down to the code layer and up again, and the transposed convolution
+   * layers in the decoder. The decoder mirrors the encoder exactly: every
+   * layer has the size of its counterpart.
+   *
+   * Steps of the convolution layers reduce the size of the maps, kernels
+   * of size 1 their number. There is no pooling. */
+  class ChannelConvolutionNetGenerator : public NetGenerator {
+  public:
+    /** The input: channels maps of the given size, below each other in the
+     * input pattern (first all rows of the first map, then the second). */
+    ChannelConvolutionNetGenerator(int width, int height, int channels, int numCopies);
+    ~ChannelConvolutionNetGenerator();
+    
+    /** adds a convolution layer to the encoder (and its counterpart to the 
+     * decoder): its number of maps, the size of its kernels and their step */
+    void addConvolution(int channels, int kernelSize, int stepsize=1);
+    /** adds a fully connected layer between the last convolution layer and
+     * the code layer (and its counterpart behind the code layer) */
+    void addHidden(int numUnits);
+    
+    int activation;   ///< activation function of all layers but the output layer: NPP_LOGISTIC (default) or NPP_RELU
+    int output;       ///< activation function of the output layer: NPP_LOGISTIC (default, for inputs in 0..1) or NPP_LINEAR
+    bool shareBias;   ///< one bias per map (default) or one per unit
+    int product;      ///< how the convolution layers calculate: NPP_AUTO (default), NPP_LOOPS or NPP_MATRIX
+    
+    /** generates a net with the given number of units in the code layer. The
+     * weights are initialized after Glorot. */
+    virtual Net* generateNet(int targetDim) const;
+    
+  protected:
+    struct Convolution { int channels, kernelSize, stepsize; };
+    int width;
+    int height;
+    int channels;
+    int numCopies;
+    std::vector<Convolution> convolutions;
+    std::vector<int> hidden;
   };
   
 }
