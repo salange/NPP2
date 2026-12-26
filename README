@@ -190,6 +190,16 @@ Build and install n++2:
 > make install
 
 
+Running the regression tests (needs GoogleTest; when it is not installed,
+cmake fetches it):
+> cmake -DTESTS=ON ..
+> make
+> ctest
+
+Add -DSANITIZE=ON to run them under the address and undefined-behavior
+sanitizers, which also report memory that was freed wrongly or never.
+
+
 Create API-documentation from sources:
 > make doc
 

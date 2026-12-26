@@ -135,6 +135,8 @@ namespace NPP2 {
     virtual UpdateFunction* clone() const;
 
     
+    enum { NUM_PARAMS = 3 };  ///< number of values read from params
+    /** params: first step, largest step, weight decay. */
     RPROP(FTYPE* params);
   protected:
     FTYPE delta0;
@@ -156,6 +158,7 @@ namespace NPP2 {
 
     /** params: learning rate, beta1, beta2, epsilon. A zero selects the
      * usual value: 0.001, 0.9, 0.999 and 1e-8. */
+    enum { NUM_PARAMS = 4 };  ///< number of values read from params
     ADAM(FTYPE* params);
   protected:
     FTYPE rate;
@@ -184,7 +187,12 @@ namespace NPP2 {
     virtual FTYPE error(FTYPE output, FTYPE target) const;
     virtual FTYPE deriv(FTYPE output, FTYPE target) const;    
   };
-  
+
+  /** The squared error as one shared object: what Net::train and Net::test
+   * use when no error function is named. Nothing to free. (They used to
+   * create a new one with every call and never freed it.) */
+  const ErrorFunction* squaredError();
+
   /** Error function that is better suited for classification (0 / 1). */
   class UnimodalCrossEntropy : public ErrorFunction {
   public:

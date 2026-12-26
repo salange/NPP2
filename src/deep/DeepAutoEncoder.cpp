@@ -127,7 +127,7 @@ void DeepAutoEncoder::pretrain(const PatternSet& patterns, int numMiniBatches, c
     assert (net.topoData.outCount == localPattern.input_count);
 
     for (int epoch=0; epoch < epochs; epoch++) {
-      tss = net.train(&localPattern, net.numCopies, true, new SquaredError(), numMiniBatches);       // train for one epoch using as many threads as possible
+      tss = net.train(&localPattern, net.numCopies, true, squaredError(), numMiniBatches);       // train for one epoch using as many threads as possible
       if (epoch % ((epochs / 10) < 1 ? 1 : epochs / 10) == 0) {
         cout << "Epoch " << epoch << " ss: " << (tss/patterns.pattern_count) << endl << flush;
       }
@@ -175,7 +175,7 @@ double DeepAutoEncoder::train(const PatternSet& pattern, int numEpochs, ostream&
       out << "MSE_TEST in epoch " << epoch + offset << ": " << testerr.regrError / (testPattern->pattern_count * fullNet->topoData.outCount) << endl;
     }
     
-    tss = fullNet->train(&pattern, fullNet->numCopies, true,  new SquaredError(), numBatches);
+    tss = fullNet->train(&pattern, fullNet->numCopies, true,  squaredError(), numBatches);
     out << "MSE in epoch " << epoch + offset << ": " << tss / (pattern.pattern_count * fullNet->topoData.outCount) << endl; 
   }
   return tss;

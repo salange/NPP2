@@ -222,7 +222,10 @@ void Net::createLayers(int numLayers, int *layerUnits, int numCopies)
   inVec = new FTYPE [topoData.inCount * (numCopies+1)];
   outVec = new FTYPE [topoData.outCount * (numCopies+1)];
   
-  if (numCopies > 0) workerData = new WorkerData[numCopies];
+  if (numCopies > 0) {
+    if (workerData) delete [] workerData;
+    workerData = new WorkerData[numCopies];
+  }
   
 }
 
@@ -273,7 +276,10 @@ void Net::createLayers(const std::vector<LayerArguments*>& netSpecification, int
   inVec = new FTYPE [topoData.inCount * (numCopies+1)];
   outVec = new FTYPE [topoData.outCount * (numCopies+1)];
   
-  if (numCopies > 0) workerData = new WorkerData[numCopies];
+  if (numCopies > 0) {
+    if (workerData) delete [] workerData;
+    workerData = new WorkerData[numCopies];
+  }
   
   if (cleanUpArgs) {
     for (unsigned int i=0; i < netSpecification.size(); i++) {
@@ -298,22 +304,29 @@ void Net::setLayerActivationFunction(int layerNo, int actId)
 
 void Net::setUpdateFunc(int typ, FTYPE *params)
 {
+  int used;  // only this many values are read from params: the array may be that short
+  if (typ == NPP_RPROP) {
+    used = RPROP::NUM_PARAMS;
+  }
+  else if (typ == NPP_ADAM) {
+    used = ADAM::NUM_PARAMS;
+  }
+  else {
+    cerr << "Update function " << typ << " unknown." << endl;
+    exit(1);
+  }
   for (int j=0; j < MAX_PARAMS; j++) {
-    updateParams[j] = params[j];
+    updateParams[j] = j < used ? params[j] : (FTYPE) 0;
   }
   if (updateFunction) {
     delete updateFunction;
   }
   updateType = typ;
   if (typ == NPP_RPROP)  {
-    updateFunction = new RPROP(params);
-  }
-  else if (typ == NPP_ADAM) {
-    updateFunction = new ADAM(params);
+    updateFunction = new RPROP(updateParams);
   }
   else {
-    cerr << "Update function " << typ << " unknown." << endl;
-    exit(1);
+    updateFunction = new ADAM(updateParams);
   }
   if (layers.size()) {
     for (int i=1; i < topoData.layerCount; i++) {
@@ -356,6 +369,10 @@ void Net::deleteStructure()
   if (updateFunction) {
     delete updateFunction;
     updateFunction = 0;
+  }
+  if (workerData) {  // was never freed: one record per copy leaked with every net
+    delete [] workerData;
+    workerData = 0;
   }
 }
 
@@ -525,7 +542,10 @@ Error Net::test(const PatternSet* pattern, int threads, bool id, const ErrorFunc
     if (threads > numCopies) {
       cerr << "Asked to start " << threads << " threads but only have " 
       << numCopies << " copies of network. Not possible." << endl; 
-      return Error();
+      Error error;             // -1 as Net::train returns it: a zero would read like a perfect result
+      error.regrError = -1.;
+      error.classError = -1.;
+      return error;
     }
     
     for (int i=0; i < threads; i++) {
@@ -560,8 +580,8 @@ void Net::testWorker(WorkerData* arg)
     int outI=-1, targetI=-1; double targetMax=0., outMax=0.;
     for (int d=0; d < topoData.outCount; d++) {
       arg->tss += arg->errorFunction->error(outVec[pos+d], target[d]); 
-      if (outVec[d] >= outMax) {
-        outMax = outVec[d];
+      if (outVec[pos+d] >= outMax) {  // the outputs of this thread's copy, not of the first copy
+        outMax = outVec[pos+d];
         outI = d;
       }
       if (target[d] >= targetMax) {
@@ -747,7 +767,10 @@ void Net::loadNet(std::istream& in)
       inVec = new FTYPE [topoData.inCount * (numCopies+1)];
       outVec = new FTYPE [topoData.outCount * (numCopies+1)];
       
-      if (numCopies > 0) workerData = new WorkerData[numCopies];
+      if (numCopies > 0) {
+        if (workerData) delete [] workerData;
+        workerData = new WorkerData[numCopies];
+      }
         
     } /* if units already defined */
   } /* while read line from file */

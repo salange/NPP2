@@ -184,6 +184,12 @@ void ADAM::operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variable
 }
 
 
+const ErrorFunction* NPP2::squaredError()
+{
+  static const SquaredError shared;
+  return &shared;
+}
+
 FTYPE SquaredError::error(FTYPE output, FTYPE target) const
 {
   return (output-target)*(output-target);

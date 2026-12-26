@@ -79,10 +79,13 @@ int PatternSet::load_pattern(const string& filename)
   } /* end of reading header */
   
   p=0;
+  bool named = false; /* a name was read for the pattern that comes next */
   while((fgets (s,MAX_STRING_LEN,patf) != NULL) && (p<MAX_NO_OF_PATTERN)){ 
     if(*s =='%'||*s ==' '||*s =='\n'); /* skip comments and empty lines */
     else{ /* new pattern read, allocate arrays */
       if (*s == '#'){ /* pattern has a patternname */
+	if (named) delete[] name[p]; /* a second name for the same pattern replaces the first */
+	named = true;
 	name[p] = new char[LENPATNAME];
 	if (name[p] == 0){
 	  printf("Kein Speicherplatz bei Patternset!\n");
@@ -124,10 +127,13 @@ int PatternSet::load_pattern(const string& filename)
 	    target[p][i] = (FTYPE)atof(value);
 	  }/* for */
 	} /* if targets */
+	if (!named) name[p] = NULL; /* the list is not initialized: a pattern without a name must not keep what happens to be there */
+	named = false;
 	p++;
       } /* else input/target pattern read */
     } /* end of else reading pattern */
   } /* while there's data in pattern file */
+  if (named) delete[] name[p]; /* a name without a pattern behind it */
   pattern_count = p;
   fclose(patf);  /* Martin, wie konntest du das vergessen ???? */
   return(PAT_OK);
@@ -138,7 +144,7 @@ PatternSet::~PatternSet()
   long i;
   if (name){
     for(i=0;i < pattern_count;i++)
-      if (name[i]) delete name[i];
+      if (name[i]) delete[] name[i]; /* allocated with new [] */
     delete[] name;
   }
   if (input){

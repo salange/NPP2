@@ -194,7 +194,7 @@ namespace NPP2 {
     /**
      * sets the update function that is used during weight update.
      * \param typ id of the update function: NPP_RPROP (default) or NPP_ADAM
-     * \param params array of parameters used by the update function (at max MAX_PARAMS)
+     * \param params array of parameters of the update function. Only as many values are read as it has: three for RProp, four for Adam.
      */
     void setUpdateFunc(int typ, FTYPE *params);
     
@@ -261,7 +261,7 @@ namespace NPP2 {
      * \param errorFunction errorFunction to optimize
      * \param numMiniBatches specifies the number of mini-batches (partition of the training patterns with multiple weight updates per epoch) to be used during training. 
      */
-    double train(const PatternSet* pattern, int threads=1, bool id=false, const ErrorFunction* erorrFunction = new SquaredError(), int numMiniBatches=1); ///< training function with an explicit number of threads
+    double train(const PatternSet* pattern, int threads=1, bool id=false, const ErrorFunction* erorrFunction = squaredError(), int numMiniBatches=1); ///< training function with an explicit number of threads
 
     /** tests the neural network on a pattern set using all available internal copies of the connection structure.
      * \param pattern testing pattern
@@ -272,11 +272,11 @@ namespace NPP2 {
     
     /** tests the neural network on a pattern set using a manually specified number of parallel threads.
      * \param pattern testing pattern
-     * \param threads number of parallel threads to use. Must not be larger than Net::getNumCopies.
+     * \param threads number of parallel threads to use. Must not be larger than Net::getNumCopies: both errors are -1 then.
      * \param id boolean specifying whether or not the network should be tested as an auto-encoder. In that case the inputs are also used as the targets.
      * \param errorFunction errorFunction to use to calculate the overal error on all testing patterns
      */
-    Error test(const PatternSet* pattern, int threads=1, bool id=false, const ErrorFunction* erorrFunction = new SquaredError()); ///< testing function with an explicit number of threads
+    Error test(const PatternSet* pattern, int threads=1, bool id=false, const ErrorFunction* erorrFunction = squaredError()); ///< testing function with an explicit number of threads
   
 /*@}*/ 
 #ifdef __APPLE__

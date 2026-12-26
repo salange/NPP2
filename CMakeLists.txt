@@ -19,11 +19,19 @@ SET(CMAKE_INSTALL_PREFIX
 ENDIF(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
 
 OPTION( DEMOS "Set to OFF to prevent compilation of demos." OFF )
+OPTION( TESTS "Set to ON to build the regression tests (needs GoogleTest). Run them with ctest." OFF )
+OPTION( SANITIZE "Set to ON to build with the address and undefined-behavior sanitizers, to run the tests under them." OFF )
+
+IF ( SANITIZE )
+  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=address,undefined -fno-omit-frame-pointer -g" )
+ENDIF()
 
 MESSAGE( STATUS )
 MESSAGE( STATUS "--N++2 package options ----------------------------------------------------" )
 MESSAGE( STATUS "CMAKE_INSTALL_PREFIX   = ${CMAKE_INSTALL_PREFIX}" )
 MESSAGE( STATUS "DEMOS                  = ${DEMOS}" )
+MESSAGE( STATUS "TESTS                  = ${TESTS}" )
+MESSAGE( STATUS "SANITIZE               = ${SANITIZE}" )
 MESSAGE( STATUS "CMAKE_BUILD_TYPE       = ${CMAKE_BUILD_TYPE}")
 MESSAGE( STATUS "Change a value with: cmake -D<VAR>=<VALUE>" )
 MESSAGE( STATUS "-------------------------------------------------------------------------------" )
@@ -35,6 +43,11 @@ add_subdirectory(src)
 
 IF ( DEMOS )
 add_subdirectory(demo_src)
+ENDIF()
+
+IF ( TESTS )
+enable_testing()
+add_subdirectory(tests)
 ENDIF()
 
 # doc target

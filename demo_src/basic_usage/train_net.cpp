@@ -83,7 +83,7 @@ int main( int argc, char *argv[] )
   net.initWeights(0, .5);           // random initialization of from -.5 to .5
   
   for(int n=0; n < numEpochs; n++) {// loop for numEpochs 
-    double tss = net.train(&pattern, new SquaredError());// train net for one epoch
+    double tss = net.train(&pattern, squaredError());// train net for one epoch
     cerr << "Epoche " << n << ", tss: " << tss << endl; 
   }
   

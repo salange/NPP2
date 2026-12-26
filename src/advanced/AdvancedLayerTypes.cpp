@@ -151,11 +151,17 @@ void MultimodalCrossEntropyOutputLayer::forwardPass(FTYPE *input, int copy, int 
                &netin[pos+1],// will be filled with result of operation 
                1 );
   
+  // exponentiate relative to the largest net input: the outputs are the
+  // same, but large net inputs no longer overflow (and give "not a number")
+  FTYPE largest = netin[pos+1];
+  for (int i=2; i <= numUnits; i++) {
+    if (netin[pos+i] > largest) largest = netin[pos+i];
+  }
   for (int i=1; i <= numUnits; i++) { // then: sum up
-    sum += exp(netin[pos+i]);
+    sum += exp(netin[pos+i] - largest);
   }
   for (int i=1; i <= numUnits; i++) { // finally: calculate outputs
-    out[pos+i] = exp(netin[pos+i]) / sum;
+    out[pos+i] = exp(netin[pos+i] - largest) / sum;
   }
  }
 }
