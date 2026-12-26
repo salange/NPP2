@@ -1,4 +1,4 @@
-CMAKE_MINIMUM_REQUIRED(VERSION 2.6.3)
+CMAKE_MINIMUM_REQUIRED(VERSION 3.10)
 
 add_subdirectory(basic_usage)
 add_subdirectory(autoencoder_usage)

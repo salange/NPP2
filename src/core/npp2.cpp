@@ -192,7 +192,7 @@ void Net::addLayer(LayerArguments* args, bool cleanUpArgs)
 }
 
 // creates a net with FullyConnectedLayers using the given layer sizes.
-void Net::createLayers(int numLayers, int *layerUnits, int numCopies) throw (NPPException)
+void Net::createLayers(int numLayers, int *layerUnits, int numCopies)
 {
   if(inVec){
     cerr << "Can't create layers - network already defined" << endl;
@@ -229,7 +229,7 @@ void Net::createLayers(int numLayers, int *layerUnits, int numCopies) throw (NPP
 
 
 // creates a complete net according to the given list of layer-arguments.
-void Net::createLayers(const std::vector<LayerArguments*>& netSpecification, int numCopies, bool cleanUpArgs) throw (NPPException)
+void Net::createLayers(const std::vector<LayerArguments*>& netSpecification, int numCopies, bool cleanUpArgs)
 {
   assert(netSpecification.size() >= 1);
   if(inVec){
@@ -570,7 +570,7 @@ void* Net::testWorker(void* arg)
 // there is a header, and then each layer is encoded in a type-specific
 // manner; that is, each layer type has its own format for placing the
 // parameters and weights.
-void Net::saveNet(std::ostream& out) const throw (NPPException)
+void Net::saveNet(std::ostream& out) const
 { 
   out << "# Layers: " << topoData.layerCount << endl;
   out << "# Topology (input - hidden - output)\n";
@@ -594,7 +594,7 @@ void Net::saveNet(std::ostream& out) const throw (NPPException)
 
 #define MAX_LINE_LEN 4096
 
-void Net::loadNet(std::istream& in) throw (NPPException)
+void Net::loadNet(std::istream& in)
 {
   char line[MAX_LINE_LEN];
   char *value;
@@ -731,7 +731,7 @@ void Net::loadNet(std::istream& in) throw (NPPException)
   } /* while read line from file */
 }
 
-void Net::saveNet(const std::string& filename) const throw (NPPException)
+void Net::saveNet(const std::string& filename) const
 {
   ofstream out (filename.c_str());
   if (!out) throw NPPException("Could not open network file for writing.");
@@ -739,7 +739,7 @@ void Net::saveNet(const std::string& filename) const throw (NPPException)
   out.close();
 }
 
-void Net::loadNet(const std::string& filename) throw (NPPException)
+void Net::loadNet(const std::string& filename)
 {
   ifstream in(filename.c_str());
   if (!in) throw NPPException("Could not open network file for reading.");

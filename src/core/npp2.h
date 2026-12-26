@@ -143,7 +143,7 @@ namespace NPP2 {
      * \param layerUnits array of the sizes of the individual layers, with its length matching the number of layers
      * \param numCopies number of copies to create. This argument overwrites the value passed to the constructor.
      */
-    void createLayers(int numLayers, int *layerUnits, int numCopies=0) throw (NPPException);
+    void createLayers(int numLayers, int *layerUnits, int numCopies=0);
     
     /**
      * creates a complete network with layers defined by the given specifications.
@@ -151,7 +151,7 @@ namespace NPP2 {
      * \param numCopies number of copies to create. This argument overwrites the value passed to the constructor.
      * \param cleanUpArgs convenience flag indicating whether or not the netSpecifications should be deleted afterwards
      */
-    void createLayers(const std::vector<LayerArguments*>& netSpecification, int numCopies=0, bool cleanUpArgs=false) throw (NPPException);
+    void createLayers(const std::vector<LayerArguments*>& netSpecification, int numCopies=0, bool cleanUpArgs=false);
     
     /**
      * adds a single layer on top of the existing network. The added layer
@@ -282,14 +282,14 @@ namespace NPP2 {
   @{ */
     
     /** writes the neural network to a stream */
-    void saveNet(std::ostream& out) const throw (NPPException);
+    void saveNet(std::ostream& out) const;
     /** reads the neural network from a stream */
-    void loadNet(std::istream& in) throw (NPPException);
+    void loadNet(std::istream& in);
     
     /** writes the neural network to a file with the specified name */
-    void saveNet(const std::string& filename) const throw (NPPException);
+    void saveNet(const std::string& filename) const;
     /** reads a neural network from a file with the specified name */
-    void loadNet(const std::string& filename) throw (NPPException);
+    void loadNet(const std::string& filename);
     
 /*@}*/    
     
