@@ -9,7 +9,7 @@ add_dependencies(ppmautoencode npp2)
 
 include_directories(${NPP2_SOURCE_DIR}/core ${NPP2_SOURCE_DIR}/util ${NPP2_SOURCE_DIR}/advanced ${NPP2_SOURCE_DIR}/deep ${BLAS_INCLUDE_DIRS})
 
-target_link_libraries(ppmautoencode npp2 cblas pthread)
+target_link_libraries(ppmautoencode npp2 ${NPP2_BLAS} pthread)
 
 INSTALL(TARGETS ppmautoencode 
   RUNTIME DESTINATION bin

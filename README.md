@@ -466,8 +466,10 @@ ctest
 
 Add -DSANITIZE=ON to run them under the address and undefined-behavior
 sanitizers, which also report memory that was freed wrongly or never.
-The tests link the BLAS library "cblas", as the demos do. Where it has
-another name: -DNPP2_BLAS=<library>.
+Demos and tests link a BLAS library with the C interface: the one named
+"cblas" where there is one, otherwise OpenBLAS or the system's BLAS, as on
+Ubuntu. cmake prints which one as NPP2_BLAS. To choose it yourself:
+-DNPP2_BLAS=<library>.
 
 ## Documentation
 

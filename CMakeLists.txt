@@ -41,6 +41,20 @@ SET( DEMOS "${DEMOS}" CACHE BOOL "Set to OFF to prevent compilation of demos." F
 
 add_subdirectory(src)
 
+# The BLAS library that demos and tests link: one with the C interface
+# (cblas_...). N++2 always linked "cblas". Where no library has that name,
+# as on Ubuntu, OpenBLAS or the system's BLAS carries the interface. To
+# choose it yourself: -DNPP2_BLAS=<library>
+IF ( NOT NPP2_BLAS )
+  FIND_LIBRARY( NPP2_BLAS_FOUND NAMES cblas openblas blas )
+  IF ( NPP2_BLAS_FOUND )
+    SET( NPP2_BLAS "${NPP2_BLAS_FOUND}" CACHE STRING "BLAS library the demos and tests link" )
+  ELSE()
+    SET( NPP2_BLAS "cblas" CACHE STRING "BLAS library the demos and tests link" )
+  ENDIF()
+ENDIF()
+MESSAGE( STATUS "NPP2_BLAS              = ${NPP2_BLAS}" )
+
 IF ( DEMOS )
 add_subdirectory(demo_src)
 ENDIF()

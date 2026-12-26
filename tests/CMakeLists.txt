@@ -16,8 +16,7 @@ target_compile_definitions(npp2_tests PRIVATE NPP2_TEST_DATA="${CMAKE_CURRENT_SO
 add_dependencies(npp2_tests npp2)
 
 target_include_directories(npp2_tests PRIVATE ${NPP2_SOURCE_DIR}/core ${NPP2_SOURCE_DIR}/util ${NPP2_SOURCE_DIR}/advanced ${NPP2_SOURCE_DIR}/deep)
-# N++2's demos link "cblas". Where the BLAS has another name: -DNPP2_BLAS=<library>
-set(NPP2_BLAS "cblas" CACHE STRING "BLAS library the tests link")
+# NPP2_BLAS is the BLAS library found by the build file above, or given with -DNPP2_BLAS=<library>
 target_link_libraries(npp2_tests npp2 GTest::gtest_main ${NPP2_BLAS} pthread)
 
 include(GoogleTest)
