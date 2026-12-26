@@ -25,7 +25,7 @@ networks in n++2 is different. On a dual quad-core CPU with two threads
 per core (16 threads in parallel) n++2 is about 27 times faster than the
 original n++.
 
-Since December 2026 the training is 53 to 64 times faster than n++2 itself
+Since December 2026 the training is 51 to 63 times faster than n++2 itself
 was before. Four changes brought this. Each of them is a switch, so that the
 old behaviour can be set again and every combination can be compared. The
 defaults are the fast settings:
@@ -44,17 +44,18 @@ Seconds per training epoch, each step on top of the one before:
                                    4800-512-64-1          4800-512-64-512-4800
                                    seconds  step  total   seconds  step  total
   -------------------------------  -------  ----  -----   -------  ----  -----
-  n++2 as it was                   2.21           1x      4.92           1x
-  1. 32 bit                        1.09     2.0x  2.0x    2.35     2.1x  2.1x
-  2. Whole matrices                0.078    14x   29x     0.154    15x   32x
-  3. Weight update in threads      0.051    1.5x  44x     0.109    1.4x  45x
-  4. No derivative for the input   0.035    1.5x  64x     0.093    1.2x  53x
-  PyTorch 2.14, 32 bit, same CPU   0.046                  0.190
+  n++2 as it was                   2.18           1x      4.69           1x
+  1. 32 bit                        1.08     2.0x  2.0x    2.33     2.0x  2.0x
+  2. Whole matrices                0.076    14x   29x     0.158    15x   30x
+  3. Weight update in threads      0.051    1.5x  43x     0.109    1.4x  43x
+  4. No derivative for the input   0.035    1.5x  63x     0.093    1.2x  51x
+  PyTorch 2.14, 32 bit, same CPU   0.053                  0.187
 
 Measured with 48 threads on an AMD EPYC 9B45, linked to OpenBLAS 0.3.20
 with its AVX-512 kernel and one BLAS thread per n++2 thread: fully connected
 layers of logistic units, RProp with all 9,722 patterns of 4,800 inputs per
-step. All settings learn the same curve.
+step. All settings learn the same curve. The times are medians over 5 to 59
+epochs. Compiling n++2 with -march=native changes nothing.
 
 - Whole matrices need an optimized BLAS library that knows the processor.
   OpenBLAS 0.3.20 does not know the EPYC 9B45 and falls back to a kernel
