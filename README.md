@@ -379,6 +379,58 @@ patterns at once: its matrix products are those of a fully connected layer.
   (ErrorFunction::pattern): one call per pattern instead of two per output.
   Own error functions need not implement it.
 
+## Training an autoencoder from the outside in
+
+Since December 2026 the DeepAutoEncoder has a second way to train a deep
+autoencoder in stages, beside pretrain: incrementalTrain.
+
+- pretrain trains each pair of layers on the codes of the stage before,
+  which stay fixed, and trains the whole net only at the end.
+- incrementalTrain puts the next encoder layer and the next decoder layer
+  into the middle of the autoencoder trained so far and trains that whole
+  autoencoder on the patterns themselves. A stage first warms up its two
+  new layers while the others are held, then trains all its layers.
+- So every stage reports the error of reconstructing the patterns, and a
+  stage that did not work shows at once.
+- It uses the net as it is: its update function, its activation functions
+  and its weights as starting weights. pretrain always uses RProp and
+  draws its own weights.
+
+```cpp
+net->setUpdateFunc(NPP_RPROP, params);
+net->initWeights(NPP_UNIFORM, 0.1);
+DeepAutoEncoder autoEncoder(net, true);
+std::vector<StageParams> stages(autoEncoder.getStageCount(), StageParams(50, 150)); // warm-up epochs, epochs of all layers
+std::vector<StageResult> reached = autoEncoder.incrementalTrain(*pattern, stages, patternTest);
+```
+
+A first check on the slot car images of the demo (500 trained on, 500
+not), with a small net of fully connected layers, 4352-256-64-16 units to
+a code of 2 or 4 units and back, logistic units and RProp. All three ways
+got 3000 epochs; three runs each; measured on the images not trained on.
+"Car shown" is the share of the car's difference to the empty track that
+a reconstruction shows, "without car" the images that show less than half.
+
+| Code | Way of training | Error in grey levels of 255 | Car shown | Without car, of 500 |
+| --- | --- | --- | --- | --- |
+| 2 units | all layers from the start | 5.0 to 5.4 | 0.83 to 0.84 | 22 to 25 |
+| 2 units | pretrain, then all layers | 4.3 to 4.6 | 0.84 | 6 to 12 |
+| 2 units | incrementalTrain | 4.1 to 4.3 | 0.86 to 0.87 | 8 to 12 |
+| 4 units | all layers from the start | 3.9 to 4.2 | 0.88 to 0.90 | 7 to 11 |
+| 4 units | pretrain, then all layers | 3.2 to 3.4 | 0.91 to 0.92 | 0 |
+| 4 units | incrementalTrain | 3.1 to 3.3 | 0.91 to 0.93 | 2 to 3 |
+
+- The stages with codes of 256, 64 and 16 units each end at 3.7 to 4.0
+  grey levels and show the car in every image.
+- Putting in new layers throws the error back at first, to that of the
+  empty track for narrow codes. For the wide codes 200 epochs bring it
+  back; the narrowest code needs most of the epochs. With the same 200
+  epochs for every stage (800 in total) the last stage was not finished
+  and the result was worse than with the two other ways.
+- With this old recipe it is level with pretrain and better than training
+  all layers from the start. It has not been tried with ReLU units and
+  Adam yet.
+
 ## Getting it
 
 The latest (development) version of N++2 can be downloaded from GitHub:
