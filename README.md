@@ -428,8 +428,15 @@ a reconstruction shows, "without car" the images that show less than half.
   epochs for every stage (800 in total) the last stage was not finished
   and the result was worse than with the two other ways.
 - With this old recipe it is level with pretrain and better than training
-  all layers from the start. It has not been tried with ReLU units and
-  Adam yet.
+  all layers from the start.
+- With ReLU units, Glorot's weights and Adam (rate 0.001, 10 updates per
+  epoch, 1000 epochs, one run) only incrementalTrain learns anything on
+  this net: training all layers from the start and pretrain both stay at
+  10.7 grey levels, the error of the empty track, and show no car. The
+  stages of incrementalTrain with codes of 64 and 16 units reach 3.9 to
+  4.5 grey levels and show the car. Its last stage, the code of 2 or 4
+  ReLU units, does not: it ends at 9 grey levels, with a third of the car.
+  The narrow code is what remains to be solved for this recipe.
 
 ## Getting it
 
