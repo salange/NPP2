@@ -437,6 +437,11 @@ a reconstruction shows, "without car" the images that show less than half.
   4.5 grey levels and show the car. Its last stage, the code of 2 or 4
   ReLU units, does not: it ends at 9 grey levels, with a third of the car.
   The narrow code is what remains to be solved for this recipe.
+  A caution on this comparison: the rate of Adam was not adapted to the
+  4352 inputs per unit of the first layer, which are all positive. Such a
+  layer can be driven into saturation within the first epoch at this
+  rate. That may be why training all layers from the start learned
+  nothing; it has not been checked.
 
 ## Getting it
 
