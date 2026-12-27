@@ -187,6 +187,23 @@ namespace NPP2 {
   };
 
 
+  /** Leaves the weights as they are and only clears the derivatives summed 
+   * for them. A layer that is given this update function is held: errors
+   * still pass through it backwards, but it does not learn. Used by 
+   * DeepAutoEncoder::incrementalTrain while new layers warm up. A layer learns
+   * again once it is given another update function. */
+  class HOLD : public UpdateFunction {
+  public:
+    HOLD();
+    virtual void operator() (FTYPE* weight, FTYPE* delta, FTYPE* dEdw, FTYPE* variables);
+    virtual void updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count);
+    virtual void setParameters(const FTYPE*) {}       ///< it has no parameters
+    virtual void getParameters(FTYPE*) const {}       ///< it has no parameters
+    virtual void initVariables(FTYPE* variables) const;
+    virtual UpdateFunction* clone() const;
+  };
+
+
   /** Abstract base class of all error functions. This allows NPP2 to use
    * different error functions in its net class. You can easily add your
    * own error function by deriving from this class. */

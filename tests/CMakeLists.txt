@@ -11,7 +11,7 @@ IF(NOT GTest_FOUND)
   FetchContent_MakeAvailable(googletest)
 ENDIF()
 
-add_executable(npp2_tests regression_tests.cpp convolution_tests.cpp crossentropy_tests.cpp old_and_new_layers_tests.cpp)
+add_executable(npp2_tests regression_tests.cpp convolution_tests.cpp crossentropy_tests.cpp old_and_new_layers_tests.cpp incremental_train_tests.cpp)
 target_compile_definitions(npp2_tests PRIVATE NPP2_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_dependencies(npp2_tests npp2)
 

@@ -253,6 +253,35 @@ void ErrorFunction::pattern(const FTYPE* output, const FTYPE* target, FTYPE* ded
 
 
 // the update of many weights at once. The qualified calls are not virtual.
+// one variable per weight, which it does not use: layers take an update
+// function without variables for a layer that was not set up
+HOLD::HOLD() : UpdateFunction()
+{
+  numVariables = 1;
+}
+
+void HOLD::operator() (FTYPE*, FTYPE*, FTYPE* dEdw, FTYPE*)
+{
+  *dEdw = 0.;
+}
+
+void HOLD::updateMany(FTYPE*, FTYPE*, FTYPE* dEdw, FTYPE*, int count)
+{
+  for (int i=0; i < count; i++) {
+    dEdw[i] = 0.;
+  }
+}
+
+void HOLD::initVariables(FTYPE* variables) const
+{
+  variables[0] = 0.;
+}
+
+UpdateFunction* HOLD::clone() const
+{
+  return new HOLD(*this);
+}
+
 void UpdateFunction::updateMany(FTYPE* weights, FTYPE* deltas, FTYPE* dEdw, FTYPE* variables, int count)
 {
   for (int i=0; i < count; i++) {

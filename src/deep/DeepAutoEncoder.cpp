@@ -159,6 +159,144 @@ void DeepAutoEncoder::pretrain(const PatternSet& patterns, int numMiniBatches, c
 }
 
 
+
+// for each layer of the autoencoder of the given stage the number of the 
+// layer of the full autoencoder it is a copy of: the encoder up to the 
+// stage's code layer, then the decoder from that layer's counterpart on
+static vector<int> stageLayers(int stage, int layerCount)
+{
+  vector<int> origin;
+  for (int i=0; i <= stage+1; i++) {
+    origin.push_back(i);
+  }
+  for (int i=layerCount-1-stage; i < layerCount; i++) {
+    origin.push_back(i);
+  }
+  return origin;
+}
+
+// mean squared error per output unit of reproducing the patterns
+static double reconstructionError(Net* net, const PatternSet& patterns, int threads)
+{
+  Error error = net->test(&patterns, threads, true);
+  return error.regrError / ((double)patterns.pattern_count * net->getTopologyData().outCount);
+}
+
+int DeepAutoEncoder::getStageCount() const
+{
+  return (fullNet->topoData.layerCount-1) / 2;
+}
+
+Net* DeepAutoEncoder::deriveStageNet(int stage) const
+{
+  assert(stage >= 0 && stage < getStageCount());
+  const vector<int> origin = stageLayers(stage, fullNet->topoData.layerCount);
+  
+  vector<LayerArguments*> netSpecification;
+  for (unsigned int i=0; i < origin.size(); i++) {
+    // a layer can only be put behind another one than in the full net, if that one has as many units
+    if (i > 0 && fullNet->layers[origin[i]-1]->numUnits != fullNet->layers[origin[i-1]]->numUnits) {
+      cerr << "Layer " << origin[i] << " expects " << fullNet->layers[origin[i]-1]->numUnits << " units before it, but layer " 
+           << origin[i-1] << " has " << fullNet->layers[origin[i-1]]->numUnits << ": the layers of the autoencoder do not mirror each other." << endl;
+      exit(1);
+    }
+    netSpecification.push_back(fullNet->layers[origin[i]]->getArguments());
+  }
+  Net* net = new Net();
+  net->batchRows = fullNet->batchRows;             // before the layers are created: they take their size from it
+  net->threadedUpdate = fullNet->threadedUpdate;
+  net->skipInputDerivative = fullNet->skipInputDerivative;
+  net->createLayers(netSpecification, fullNet->numCopies, true);
+  
+  for (unsigned int i=1; i < origin.size(); i++) {
+    assert(net->layers[i]->numUnits == fullNet->layers[origin[i]]->numUnits);
+    net->setLayerActivationFunction(i, fullNet->layers[origin[i]]->actId); // the arguments of a layer do not hold it
+    net->layers[i]->copyWeights(fullNet->layers[origin[i]]);
+  }
+  if (fullNet->updateFunction) {
+    net->setUpdateFunc(fullNet->updateType, fullNet->updateParams);
+  }
+  else { // a net that was never given an update function: RProp with the standard values of pretrain
+    FTYPE uparams[MAX_PARAMS] = { 0.01, .1, .001, 0., 0., 0., 0., 0., 0., 0. };
+    net->setUpdateFunc(NPP_RPROP, uparams);
+  }
+  return net;
+}
+
+// training from the outside in: every stage trains the autoencoder of the
+// layers trained so far and one new pair of layers in its middle on the 
+// patterns themselves, and copies all its weights back to the full autoencoder.
+vector<StageResult> DeepAutoEncoder::incrementalTrain(const PatternSet& patterns, const vector<StageParams>& params, const PatternSet* testPatterns, ostream& out, int numMiniBatches, const StageObserver& observer)
+{
+  vector<StageResult> results;
+  const int numStages = getStageCount();
+  
+  for (int stage=0; stage < numStages; stage++) { // works from outermost to innermost layers
+    const StageParams stageParams = (int)params.size() > stage ? params[stage] : StageParams();
+    const vector<int> origin = stageLayers(stage, fullNet->topoData.layerCount);
+    const int layerCount = origin.size();
+    const int newEncoder = stage+1, newDecoder = stage+2; // the two layers that are new in this stage
+    
+    Net* net = deriveStageNet(stage); // the layers of earlier stages come trained, the new ones as the full net holds them
+    const int threads = net->numCopies;
+    
+    StageResult result;
+    result.stage = stage;
+    result.layerCount = layerCount;
+    result.mseStart = reconstructionError(net, patterns, threads);
+    
+    // warm-up: the layers of the earlier stages are held, so that the 
+    // derivatives that come through the untrained layers do not change them
+    if (stage > 0 && stageParams.warmupEpochs > 0) {
+      HOLD hold;
+      for (int i=1; i < layerCount; i++) {
+        if (i != newEncoder && i != newDecoder) {
+          net->layers[i]->setUpdateFunction(&hold);
+        }
+      }
+      for (int epoch=0; epoch < stageParams.warmupEpochs; epoch++) {
+        net->train(&patterns, threads, true, squaredError(), numMiniBatches);
+      }
+      for (int i=1; i < layerCount; i++) { // let them learn again; the new layers keep what their update function has adapted
+        if (i != newEncoder && i != newDecoder) {
+          net->layers[i]->setUpdateFunction(net->updateFunction);
+        }
+      }
+    }
+    result.mseWarmup = reconstructionError(net, patterns, threads);
+    
+    // now all layers of the stage learn; in the first stage that includes the warm-up epochs
+    const int epochs = stageParams.epochs + (stage == 0 ? stageParams.warmupEpochs : 0);
+    for (int epoch=0; epoch < epochs; epoch++) {
+      net->train(&patterns, threads, true, squaredError(), numMiniBatches);
+    }
+    result.mseEnd = reconstructionError(net, patterns, threads);
+    result.mseTest = testPatterns ? reconstructionError(net, *testPatterns, threads) : -1.;
+    
+    for (int i=1; i < layerCount; i++) { // copy all weights back: the layers of earlier stages have changed as well
+      fullNet->layers[origin[i]]->copyWeights(net->layers[i]);
+    }
+    
+    out << "Stage " << stage << " of " << numStages << " (" << layerCount << " layers, code of " 
+        << net->layers[newEncoder]->numUnits << " units): MSE " << result.mseStart << " at the start, ";
+    if (stage > 0) {
+      out << result.mseWarmup << " after " << stageParams.warmupEpochs << " epochs of warm-up, ";
+    }
+    out << result.mseEnd << " after " << epochs << " epochs of all layers";
+    if (testPatterns) {
+      out << ", " << result.mseTest << " on the test patterns";
+    }
+    out << endl << flush;
+    
+    results.push_back(result);
+    if (observer) {
+      observer(stage, *net);
+    }
+    delete net;
+  }
+  return results;
+}
+
   
 double DeepAutoEncoder::train(const PatternSet& pattern, int numEpochs, ostream& out, const PatternSet* testPattern, int offset, int numBatches)
 {

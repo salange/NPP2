@@ -41,6 +41,7 @@
 
 #include <iostream>
 #include <vector>
+#include <functional>
 
 namespace NPP2 {
 
@@ -61,6 +62,29 @@ namespace NPP2 {
                   double deltaStart=-.1, double decay=-.1) 
       : epochs(epochs), deltaMax(deltaMax), deltaStart(deltaStart), decay(decay) 
     {}
+  };
+
+  /** Training parameters of one stage of DeepAutoEncoder::incrementalTrain. */
+  struct StageParams {
+    int warmupEpochs;  ///< epochs in which only the two layers new in this stage learn; the layers of the earlier stages are held
+    int epochs;        ///< epochs in which all layers of the stage learn
+    
+    /** Constructs the parameters of one stage. */
+    StageParams(int warmupEpochs=20, int epochs=50)
+      : warmupEpochs(warmupEpochs), epochs(epochs)
+    {}
+  };
+  
+  /** What one stage of DeepAutoEncoder::incrementalTrain reached. The errors
+   * are mean squared errors per output unit of the stage's autoencoder, all
+   * measured the same way: by testing, not as a side product of training. */
+  struct StageResult {
+    int stage;         ///< number of the stage, starting with 0 for the outermost pair of layers
+    int layerCount;    ///< number of layers of the stage's autoencoder, including the input layer
+    double mseStart;   ///< error on the training patterns before the stage trains: the new layers are untrained
+    double mseWarmup;  ///< error on the training patterns after the warm-up of the new layers
+    double mseEnd;     ///< error on the training patterns at the end of the stage
+    double mseTest;    ///< error on the test patterns at the end of the stage, or -1 without test patterns
   };
 
   /** This class trains an encoder and a decoder for a given pattern set. This is
@@ -141,6 +165,59 @@ namespace NPP2 {
      * vector is empty, uses the same standard parameters for all layers.
      * This version of the training procedure uses mini-batches. */    
     void pretrain(const PatternSet&, int numMiniBatches, const std::vector<CascadeParams>& params = std::vector<CascadeParams>(0));
+    
+    /** called by incrementalTrain at the end of each stage with the number
+     * of the stage and the stage's trained autoencoder. */
+    typedef std::function<void(int stage, Net& stageNet)> StageObserver;
+    
+    /** trains the autoencoder from the outside in, as an alternative to 
+     * pretrain. Like pretrain it starts with a shallow autoencoder made of 
+     * the two outermost layers. Unlike pretrain, every further stage does 
+     * not train a pair of layers on the activations of the stage before, 
+     * but puts the next encoder layer and the next decoder layer into the 
+     * middle of the autoencoder trained so far and trains that whole 
+     * autoencoder on the patterns themselves. So the error of every stage is
+     * the error of reconstructing the patterns. It is small in the first 
+     * stage and should rise only a little from stage to stage, as the code 
+     * gets narrower: a stage where it jumps is a stage that did not work.
+     *
+     * A stage has two parts. In the warm-up only its two new layers learn 
+     * and the layers of the earlier stages are held, so that the untrained 
+     * layers in the middle do not disturb what the others have learned. Then
+     * all layers of the stage learn. The first stage has nothing to hold: 
+     * its warm-up epochs are ordinary epochs.
+     *
+     * The method uses the net as it is given: its update function with its 
+     * parameters, its activation functions, and its weights as the starting 
+     * weights of every layer. Set these before calling it (setUpdateFunc, 
+     * initWeights). After the last stage the net holds the weights of the 
+     * whole trained autoencoder; train may continue from there.
+     * \param patterns       training patterns; only the inputs are used
+     * \param params         parameters of the stages, the outermost first. 
+     *                       Stages without parameters use the standard values.
+     * \param testPatterns   optional patterns that are not trained on, for the
+     *                       test error of each stage
+     * \param out            stream for a line of results per stage
+     * \param numMiniBatches weight updates per epoch (see Net::train)
+     * \param observer       optional function called at the end of each stage
+     * \return the results of the stages, the outermost first */
+    std::vector<StageResult> incrementalTrain(const PatternSet& patterns, 
+                                              const std::vector<StageParams>& params = std::vector<StageParams>(0),
+                                              const PatternSet* testPatterns = 0, 
+                                              std::ostream& out = std::cout,
+                                              int numMiniBatches = 1,
+                                              const StageObserver& observer = StageObserver());
+    
+    /** returns the number of stages of incrementalTrain, which is also the 
+     * number of cascades of pretrain: one per pair of encoder and decoder layer. */
+    int getStageCount() const;
+    
+    /** returns a newly constructed autoencoder of the given stage of 
+     * incrementalTrain: the input layer, the stage+1 outermost encoder 
+     * layers and the stage+1 outermost decoder layers of the autoencoder,
+     * with its weights, activation functions and update function. The 
+     * autoencoder of the last stage has all layers. */
+    Net* deriveStageNet(int stage) const;
     
     /** returns a newly constructed net that is only the encoder part of
      * the autoencoder. Copies structure and weights from the autoencoder. */
