@@ -110,7 +110,20 @@ void DeepAutoEncoder::pretrain(const PatternSet& patterns, int numMiniBatches, c
       (int)params.size() > c ? params[c].deltaMax : .1, 
       (int)params.size() > c ? params[c].decay > 0. ? params[c].decay : params[c].deltaMax / 100. : .001,  0., 0., 0., 0., 0., 0., 0.};
     net.setUpdateFunc(0, uparams);  // RPROP
-    net.initWeights(0,.5); // 1. / net.layers[0]->numUnits);
+    
+    // the two layers are trained as what they are in the autoencoder: with
+    // their activation functions. Trained as logistic units, whatever they
+    // are, their weights are of no use to an autoencoder of other units.
+    const int encoderAct = fullNet->layers[c+1]->actId;
+    const int decoderAct = fullNet->layers[fullNet->topoData.layerCount-1-c]->actId;
+    net.setLayerActivationFunction(1, encoderAct);
+    net.setLayerActivationFunction(2, decoderAct);
+    if (encoderAct == NPP_LOGISTIC && decoderAct == NPP_LOGISTIC) {
+      net.initWeights(0,.5); // 1. / net.layers[0]->numUnits);
+    }
+    else { // weights from -0.5 to 0.5 are too large for units that do not saturate
+      net.initWeights(NPP_GLOROT);
+    }
 
     
     assert(net.layers[0]->numUnits   == fullNet->layers[c]->numUnits);

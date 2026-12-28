@@ -8,6 +8,8 @@
 #include <sstream>
 #include <vector>
 
+#include <unistd.h>
+
 #include <gtest/gtest.h>
 
 #include "ChannelConvolutionLayer.h"
@@ -458,6 +460,35 @@ TEST(IncrementalTrain, CallsTheEpochObserverAfterEveryEpoch)
   // the error an epoch measures while it trains is the one of the weights before it
   EXPECT_NEAR(results[0].mseStart, errors[0], 1e-6 * errors[0]);
   EXPECT_LT(errors[6], errors[0]);
+}
+
+// pretrain, the older way of training in stages, trains each pair of layers
+// in a small autoencoder of its own. That one has to have the units of the
+// net: it used to have logistic units always, and an autoencoder of ReLU
+// units came out of the pretraining far worse than a net that answers every
+// pattern with the mean of all patterns.
+TEST(Pretrain, TrainsEachPairOfLayersWithTheUnitsOfTheNet)
+{
+  ASSERT_EQ(0, chdir(testing::TempDir().c_str()));  // pretraining writes its nets into the working directory
+  for (int relu = 0; relu < 2; relu++) {
+    srand48(59);
+    PatternSet patterns;
+    fillRing(patterns, 80, 16);
+    Net* net = denseAutoencoder(sizes(16, 10, 6, 2));
+    if (relu) {
+      for (int layer = 1; layer <= 5; layer++) net->setLayerActivationFunction(layer, layer == 3 ? NPP_LINEAR : NPP_RELU);
+    }
+    DeepAutoEncoder autoencoder(net, true);
+    autoencoder.pretrain(patterns, std::vector<CascadeParams>(3, CascadeParams(0.05, 150)));
+
+    double ofTheMean = 0.;  // error of answering every pattern with the mean of all
+    for (int j = 0; j < 16; j++) {
+      double mean = 0.;
+      for (int i = 0; i < 80; i++) mean += patterns.input[i][j] / 80.;
+      for (int i = 0; i < 80; i++) ofTheMean += (patterns.input[i][j] - mean) * (patterns.input[i][j] - mean) / (80. * 16.);
+    }
+    EXPECT_LT(errorOf(net, patterns), 1.2 * ofTheMean) << (relu ? "ReLU units with a linear code" : "logistic units");
+  }
 }
 
 // The nets of the generator: convolution layers with channels, mirrored by

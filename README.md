@@ -487,8 +487,17 @@ of them warm-up.
   learn, every run is at the error of the empty track within 25 to 100
   epochs, whatever its rate, and leaves it the faster the larger the rate
   is. So small rates do not help here: they only slow the stage down.
-- Not checked: whether the outer layers lose what they had learned on the
-  way to the empty track, and how far a longer warm-up would get.
+- A longer warm-up does not help: with the outer layers held, the two
+  new layers stop improving after about 500 epochs, at 24 grey levels
+  (ReLU code units) or 16 (linear ones). 3000 epochs of warm-up followed
+  by gentle training of all layers was the worst of all ways tried.
+- The outer layers always move away from what they had learned as soon
+  as they learn again, at every rate, also in the stages and runs that
+  end well: they re-adapt to the pair between them. The demo measures it
+  (mse_outer).
+- RProp with one update per epoch was slower in this stage than Adam
+  with 10: 9.0 against 6.2 grey levels (ReLU code units), 6.9 against 4.9
+  (linear ones) after the same 2000 epochs.
 - Linear code units instead of ReLU units help most. The ReLU units are
   not dead. In the two ReLU runs that stayed at 9.0 grey levels only one
   of the two units varies much over the images; in the better runs both
@@ -497,6 +506,41 @@ of them warm-up.
   recipe of ReLU units and Adam reaches what the old recipe reached above
   (4.1 to 4.3 grey levels, 8 to 12 images without car), in 4300 epochs
   of 10 updates instead of 3000 of one.
+
+### pretrain with other units than logistic ones
+
+Until December 2026 pretrain was of no use to an autoencoder of ReLU
+units: right after it, the net above reconstructed the slot car images
+with an error of 76 grey levels, seven times that of answering every
+image with the empty track (10.7), and training all layers afterwards
+took 1750 epochs to get back to the empty track.
+
+- The cause: pretrain trains each pair of layers in a small net of its
+  own, and that net always had logistic units and first weights from
+  -0.5 to 0.5, whatever the autoencoder had. Weights trained for
+  logistic units are of no use between ReLU units.
+- Now the small nets have the units the two layers have in the
+  autoencoder, and for units that are not logistic their first weights
+  are drawn with NPP_GLOROT. They are still trained with RProp. An
+  autoencoder of logistic units is pretrained exactly as before.
+- Each of the two changes alone is not enough (58 and 37 grey levels
+  after pretraining); with both the ReLU net starts at the empty track.
+  Adam in the small nets instead of RProp was worse (34).
+
+On the 500 images not trained on, one run each; old recipe 748 epochs of
+pretraining and 2250 of all layers with RProp, ReLU nets (with a linear
+code layer) 748 and 4000 with Adam, 10 updates per epoch, rate 0.001 and
+for the second half 0.0003:
+
+| Net | After pretraining | Fully trained | Car shown | Without car, of 500 |
+| --- | --- | --- | --- | --- |
+| logistic units, code of 2 | 10.5 | 4.8 | 0.84 | 9 |
+| ReLU units, code of 2, pretrain as it was | 75.8 | 10.7 | 0.00 | 500 |
+| ReLU units, code of 2 | 11.0 | 3.5 | 0.93 | 12 |
+| logistic units, code of 4 | 9.7 | 3.3 | 0.92 | 0 |
+| ReLU units, code of 4 | 10.4 | 2.3 | 0.98 | 1 |
+
+(Errors in grey levels of 255.)
 
 ## Getting it
 

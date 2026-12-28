@@ -42,6 +42,7 @@
 #include <iostream>
 #include <vector>
 #include <functional>
+#include "functions.h"  // FTYPE
 
 namespace NPP2 {
 
@@ -157,7 +158,17 @@ namespace NPP2 {
      * same structure, trains that net and copies the resulting weights back
      * to the deep autoencoder. Besides the PatternSet, expects a vector that 
      * has a set of training parameters for each layer-wise training. If the
-     * vector is empty, uses the same standard parameters for all layers. */
+     * vector is empty, uses the same standard parameters for all layers.
+     *
+     * The shallow autoencoders are trained with RProp and their own first
+     * weights, whatever the net was given. Their layers have the activation
+     * functions the layers have in the net. Layers of logistic units start 
+     * with weights from -0.5 to 0.5, as they always did; with other units 
+     * the weights are drawn after Glorot and Bengio (NPP_GLOROT), because 
+     * weights that large are too large for units that do not saturate.
+     * (Until December 2026 the shallow autoencoders always had logistic 
+     * units: an autoencoder of ReLU units was worse after the pretraining 
+     * than before.) */
     void pretrain(const PatternSet&, const std::vector<CascadeParams>& params = std::vector<CascadeParams>(0));
     
     /** applies layer-wise pre-training to the whole autoencoder. Starts with

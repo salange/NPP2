@@ -52,8 +52,9 @@ static void usage(const char* program)
        << "  --recipe name         old: logistic units, RProp, uniform first weights (default)\n"
        << "                        modern: ReLU units and a logistic output layer, Adam, Glorot's first weights\n"
        << "                        modern-linear: as modern, with linear code units\n"
+       << "  --update rule         rprop or adam, if it is not to be the one of the recipe\n"
        << "  --rate r              Adam's learning rate or RProp's first step (0.001)\n"
-       << "  --updates n           weight updates per epoch (old: 1, modern: 10)\n"
+       << "  --updates n           weight updates per epoch (RProp: 1, Adam: 10)\n"
        << "  --warmup n            epochs in which only the two new layers of a stage learn (50)\n"
        << "  --epochs n            epochs in which all layers of a stage learn (150)\n"
        << "  --warmup-rate r       rate of the warm-up, if it is to differ from --rate\n"
@@ -192,7 +193,12 @@ int main(int argc, char* argv[])
   const int threads = (int)number("threads", 4);
   const int code = (int)number("code", 2);
   const double rate = number("rate", 0.001);
-  const int updates = (int)number("updates", modern ? 10 : 1);
+  const string update = text("update", modern ? "adam" : "rprop");
+  if (update != "adam" && update != "rprop") {
+    cerr << "Do not know the update rule " << update << endl;
+    return 1;
+  }
+  const int updates = (int)number("updates", update == "adam" ? 10 : 1);
   const int testEvery = (int)number("test-every", 10);
   const int firstStage = (int)number("first-stage", 0);
 
@@ -232,18 +238,24 @@ int main(int argc, char* argv[])
   net->createLayers(units.size(), &units[0], threads);
   net->connectLayers();
   srand48((long)number("seed", 1));
-  if (!modern) {
-    FTYPE params[MAX_PARAMS] = {(FTYPE)rate, 0.05, 0., 0., 0., 0., 0., 0., 0., 0.};  // RProp: first step, largest step, no decay
-    net->setUpdateFunc(NPP_RPROP, params);
-    net->initWeights(NPP_UNIFORM, 0.1);
-  }
-  else {
+  if (modern) {
     for (int layer=1; layer < last; layer++) {  // the output layer stays logistic: pixels are from 0 to 1
       net->setLayerActivationFunction(layer, layer == codeLayer && recipe == "modern-linear" ? NPP_LINEAR : NPP_RELU);
     }
+  }
+  if (update == "rprop") {
+    FTYPE params[MAX_PARAMS] = {(FTYPE)rate, 0.05, 0., 0., 0., 0., 0., 0., 0., 0.};  // RProp: first step, largest step, no decay
+    net->setUpdateFunc(NPP_RPROP, params);
+  }
+  else {
     FTYPE params[MAX_PARAMS] = {(FTYPE)rate, 0., 0., 0., 0., 0., 0., 0., 0., 0.};    // Adam: learning rate, the rest as usual
     net->setUpdateFunc(NPP_ADAM, params);
+  }
+  if (modern) {
     net->initWeights(NPP_GLOROT);
+  }
+  else {
+    net->initWeights(NPP_UNIFORM, 0.1);
   }
   if (option.count("load")) {  // only the weights are taken: the net keeps its threads and its recipe
     Net saved;
@@ -285,7 +297,7 @@ int main(int argc, char* argv[])
   for (size_t i=0; i < units.size(); i++) {
     log << (i ? "," : "") << units[i];
   }
-  log << "],\"train\":" << train->pattern_count << ",\"test\":" << test->pattern_count << ",\"updates\":" << updates
+  log << "],\"train\":" << train->pattern_count << ",\"test\":" << test->pattern_count << ",\"update\":" << quoted(update) << ",\"updates\":" << updates
       << ",\"threads\":" << threads << ",\"rate\":" << rate << ",\"stages\":" << stages << ",\"first_stage\":" << firstStage << "}" << endl;
 
   int epochOffset = 0;  // epochs are counted through all stages, also those a loaded net has behind it
@@ -310,8 +322,16 @@ int main(int argc, char* argv[])
     epochsDone++;
     log << "}" << endl;
     if (testEvery > 0 && ((epoch+1) % testEvery == 0 || epoch+1 == epochsOfStage || (warmup && epoch+1 == p.warmupEpochs))) {
-      log << "{\"type\":\"test\",\"epoch\":" << epochsDone << ",\"stage\":" << stage << ",\"mse_test\":" << mse(stageNet, *test, threads)
-          << ",\"seconds\":" << chrono::duration<double>(chrono::steady_clock::now() - begin).count() << "}" << endl;
+      log << "{\"type\":\"test\",\"epoch\":" << epochsDone << ",\"stage\":" << stage << ",\"mse_test\":" << mse(stageNet, *test, threads);
+      if (stage > 0) {
+        // what the layers of the earlier stages still make of the images without the two new layers between them:
+        // it shows whether they keep what they have learned while the new layers find their place
+        DeepAutoEncoder ofStage(&stageNet, false);
+        Net* outer = ofStage.deriveStageNet(stage-1);
+        log << ",\"mse_outer\":" << mse(*outer, *test, threads);
+        delete outer;
+      }
+      log << ",\"seconds\":" << chrono::duration<double>(chrono::steady_clock::now() - begin).count() << "}" << endl;
     }
   };
   auto afterStage = [&](int stage, Net& stageNet) {

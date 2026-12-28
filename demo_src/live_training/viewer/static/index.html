@@ -84,6 +84,7 @@
   <p class="key" id="key" hidden>
     <svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/></svg>images trained on
     <svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2" stroke-dasharray="2 4"/><circle cx="13" cy="4" r="3" fill="currentColor"/></svg>images not trained on
+    <svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="1.25" stroke-dasharray="6 4"/></svg>outer layers without the new pair, images not trained on
     <svg width="18" height="12"><rect x="0" y="0" width="18" height="12" fill="currentColor" opacity="0.14"/></svg>warm-up: only the two new layers learn
     <span id="focusNote"></span>
   </p>
@@ -94,7 +95,7 @@
   <table>
     <thead><tr>
       <th>Run</th><th>Stage</th><th>Epoch</th><th>Error, trained on</th><th>Error, not trained on</th>
-      <th>… in grey levels</th><th>Rate</th><th>State</th>
+      <th>… in grey levels</th><th>Outer layers alone, grey levels</th><th>Rate</th><th>State</th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
@@ -118,7 +119,7 @@ const short = path => path.split("/").pop().replace(/\.jsonl$/, "");
 function newRun(file, meta) {
   const old = runs.get(file);
   const slot = old ? old.slot : freeSlots.shift();
-  const run = { file, slot, name: (meta && meta.name) || short(file), meta: meta || {}, train: { x: [], y: [] }, test: { x: [], y: [] },
+  const run = { file, slot, name: (meta && meta.name) || short(file), meta: meta || {}, train: { x: [], y: [] }, test: { x: [], y: [] }, outer: { x: [], y: [] },
                 stages: [], done: false, started: Date.now(), last: {}, seconds: null };
   if (run.name === file) run.name = short(file);
   runs.set(file, run);
@@ -149,6 +150,7 @@ function take(event) {
     case "test":
       run.test.x.push(event.epoch); run.test.y.push(event.mse_test);
       run.last.test = event.mse_test; run.seconds = event.seconds;
+      if (event.mse_outer != null) { run.outer.x.push(event.epoch); run.outer.y.push(event.mse_outer); run.last.outer = event.mse_outer; }
       break;
     case "stage_end": run.last.mse = event.mse; run.last.test = event.mse_test; break;
     case "done": run.done = true; run.last.mse = event.mse; run.last.test = event.mse_test; run.seconds = event.seconds; break;
@@ -174,6 +176,11 @@ function draw() {
                   x: run.test.x, y: run.test.y, line: { color, width: 2, dash: "dot" },
                   marker: { color, size: 6, line: { color: css("--surface"), width: 1 } },
                   hovertemplate: "%{y:.3e}<extra>" + run.name + ", not trained on</extra>" });
+    if (run.outer.x.length) {
+      traces.push({ type: "scatter", mode: "lines", name: run.name + ", outer layers alone", legendgroup: run.file, showlegend: false,
+                    x: run.outer.x, y: run.outer.y, line: { color, width: 1.25, dash: "dash" },
+                    hovertemplate: "%{y:.3e}<extra>" + run.name + ", outer layers alone</extra>" });
+    }
   }
 
   const shapes = [], annotations = [];
@@ -187,7 +194,7 @@ function draw() {
                       fillcolor: css("--mark"), opacity: 0.07, line: { width: 0 }, layer: "below" });
       }
       annotations.push({ xref: "x", yref: "paper", x: stage.epoch, y: 1, xanchor: "left", yanchor: "bottom", showarrow: false,
-                         text: "stage " + stage.stage + " · code " + stage.code, font: { size: 12, color: css("--text-2") } });
+                         text: stage.label || ("stage " + stage.stage + " · code " + stage.code), font: { size: 12, color: css("--text-2") } });
     }
   }
   document.getElementById("focusNote").textContent = focused && shown.length > 1 ? " · stages of " + focused.name : "";
@@ -223,15 +230,16 @@ function draw() {
       row.append(td);
       return td;
     };
-    const name = cell("", (run.meta.units ? run.meta.units.join("-") : "") + (run.meta.recipe ? " · " + run.meta.recipe : ""));
+    const name = cell("", (run.meta.units ? run.meta.units.join("-") : "") + (run.meta.recipe ? " · " + run.meta.recipe : "") + (run.meta.update ? " · " + run.meta.update : ""));
     const swatch = document.createElement("span");
     swatch.className = "swatch"; swatch.style.background = css("--s" + run.slot);
     name.prepend(swatch, run.name);
-    cell(stage ? stage.stage + " of " + (run.meta.stages != null ? run.meta.stages - 1 : "?") : "–", stage ? "code " + stage.code : "");
+    cell(stage ? (stage.label || stage.stage + " of " + (run.meta.stages != null ? run.meta.stages - 1 : "?")) : "–", stage ? "code " + stage.code : "");
     cell(run.last.epoch != null ? String(run.last.epoch) : "–");
     cell(number(run.last.mse));
     cell(number(run.last.test));
     cell(run.last.test != null ? (Math.sqrt(run.last.test) * 255).toFixed(1) : "–");
+    cell(run.last.outer != null ? (Math.sqrt(run.last.outer) * 255).toFixed(1) : "–");
     cell(stage ? String(parseFloat(Number(run.last.warmup ? stage.warmup_rate : stage.rate).toPrecision(3))) : "–");
     const seconds = run.seconds != null ? Math.round(run.seconds) + " s" : "";
     cell(run.done ? "done" : (run.last.warmup ? "warm-up" : (run.last.epoch != null ? "training" : "starting")), seconds);
