@@ -2,6 +2,7 @@
  * from the outside in, and for what it is built of: the autoencoders of its
  * stages (deriveStageNet) and the update function that holds a layer (HOLD).
  */
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <sstream>
@@ -336,6 +337,127 @@ TEST(IncrementalTrain, UsesStandardParametersForStagesWithoutAny)
   std::vector<StageResult> results = autoencoder.incrementalTrain(patterns, std::vector<StageParams>(), 0, log);
   ASSERT_EQ(2u, results.size());
   EXPECT_LT(results[1].mseEnd, results[1].mseStart);
+}
+
+// A net saved after a stage is a checkpoint: loaded again, the training goes
+// on with the next stage as if it had never stopped.
+TEST(IncrementalTrain, GoesOnFromACheckpointAtALaterStage)
+{
+  srand48(41);
+  PatternSet patterns;
+  fillRing(patterns, 60, 16);
+  Net* net = denseAutoencoder(sizes(16, 10, 6, 2));
+  for (int layer = 1; layer <= 5; layer++) net->setLayerActivationFunction(layer, NPP_RELU);
+  net->initWeights(NPP_GLOROT);
+  DeepAutoEncoder autoencoder(net, true);
+  std::vector<StageParams> params(3, StageParams(5, 20));
+
+  std::stringstream checkpoint;
+  std::ostringstream log;
+  std::vector<StageResult> whole = autoencoder.incrementalTrain(patterns, params, 0, log, 1,
+      [&](int stage, Net&) { if (stage == 1) net->saveNet(checkpoint); });  // before the last stage
+  ASSERT_EQ(3u, whole.size());
+
+  Net* loaded = new Net();
+  loaded->loadNet(checkpoint);
+  for (int layer = 1; layer <= 5; layer++) {
+    EXPECT_EQ((int)NPP_RELU, loaded->layers[layer]->actId) << "the checkpoint lost the activation function of layer " << layer;
+  }
+  DeepAutoEncoder again(loaded, true);
+  int stagesSeen = 0;
+  std::vector<StageResult> rest = again.incrementalTrain(patterns, params, 0, log, 1,
+      [&](int stage, Net&) { EXPECT_EQ(2, stage); stagesSeen++; }, 2);
+  ASSERT_EQ(1u, rest.size()) << "only the last stage was to be trained";
+  EXPECT_EQ(1, stagesSeen);
+  EXPECT_EQ(2, rest[0].stage);
+  EXPECT_EQ(7, rest[0].layerCount);
+  // the file holds the weights with a few digits only
+  EXPECT_NEAR(whole[2].mseStart, rest[0].mseStart, 1e-3 * whole[2].mseStart) << "the last stage did not start from the checkpoint";
+  EXPECT_LT(rest[0].mseEnd, rest[0].mseStart);
+  EXPECT_NEAR(rest[0].mseEnd, errorOf(loaded, patterns), 1e-6 * rest[0].mseEnd);
+}
+
+// A stage can have its own, smaller rates: for the warm-up of its new layers
+// and for the training of all its layers.
+TEST(IncrementalTrain, AStageCanHaveItsOwnRates)
+{
+  for (int warmupOnly = 1; warmupOnly >= 0; warmupOnly--) {
+    double largest[2] = {0., 0.};  // largest change of a weight of the new encoder layer: with the net's rate, with a tiny one
+    for (int tiny = 0; tiny < 2; tiny++) {
+      srand48(43);
+      PatternSet patterns;
+      fillRing(patterns, 60, 16);
+      Net* net = denseAutoencoder(sizes(16, 8, 3));
+      FTYPE adam[MAX_PARAMS] = {0.003, 0., 0., 0.};
+      net->setUpdateFunc(NPP_ADAM, adam);
+      DeepAutoEncoder autoencoder(net, true);
+      const std::vector<FTYPE> before = weightsOf(net, 2);
+      const FTYPE rate = tiny ? 1e-6 : 0.;
+      std::vector<StageParams> params;
+      params.push_back(StageParams(0, 10));
+      params.push_back(warmupOnly ? StageParams(5, 0, rate, 0.) : StageParams(0, 5, 0., rate));
+      std::ostringstream log;
+      autoencoder.incrementalTrain(patterns, params, 0, log);
+      const std::vector<FTYPE> after = weightsOf(net, 2);
+      for (size_t i = 0; i < before.size(); i++) largest[tiny] = std::max(largest[tiny], (double)std::fabs(after[i] - before[i]));
+    }
+    // Adam moves a weight by about its rate per update: 5 updates here
+    EXPECT_GT(largest[0], 1e-3) << (warmupOnly ? "warm-up" : "all layers");
+    EXPECT_GT(largest[1], 0.) << (warmupOnly ? "warm-up" : "all layers");
+    EXPECT_LT(largest[1], 1e-5) << "the rate of the stage was not used (" << (warmupOnly ? "warm-up" : "all layers") << ")";
+  }
+}
+
+// With one rate for the warm-up and another one for all layers, the layers of
+// the earlier stages are held in the warm-up and learn afterwards.
+TEST(IncrementalTrain, HoldsInTheWarmUpAlsoWithRatesOfItsOwn)
+{
+  srand48(47);
+  PatternSet patterns;
+  fillRing(patterns, 60, 16);
+  Net* net = denseAutoencoder(sizes(16, 8, 3));
+  FTYPE adam[MAX_PARAMS] = {0.003, 0., 0., 0.};
+  net->setUpdateFunc(NPP_ADAM, adam);
+  DeepAutoEncoder autoencoder(net, true);
+  std::vector<FTYPE> outer, outerAfterWarmup;
+  std::vector<StageParams> params;
+  params.push_back(StageParams(0, 10));
+  params.push_back(StageParams(4, 4, 1e-4, 1e-5));
+  std::ostringstream log;
+  autoencoder.incrementalTrain(patterns, params, 0, log, 1,
+      [&](int stage, Net& stageNet) { if (stage == 0) outer = weightsOf(&stageNet, 1); }, 0,
+      [&](int stage, int epoch, bool, double, Net& stageNet) { if (stage == 1 && epoch == 3) outerAfterWarmup = weightsOf(&stageNet, 1); });
+  EXPECT_EQ(outer, outerAfterWarmup) << "the warm-up changed the encoder layer of the first stage";
+  EXPECT_NE(outer, weightsOf(net, 1)) << "the encoder layer of the first stage did not learn after the warm-up";
+}
+
+TEST(IncrementalTrain, CallsTheEpochObserverAfterEveryEpoch)
+{
+  srand48(53);
+  PatternSet patterns;
+  fillRing(patterns, 40, 12);
+  DeepAutoEncoder autoencoder(denseAutoencoder(sizes(12, 6, 2)), true);
+  std::vector<int> stages, epochs;
+  std::vector<bool> warmups;
+  std::vector<double> errors;
+  std::ostringstream log;
+  std::vector<StageResult> results = autoencoder.incrementalTrain(patterns, std::vector<StageParams>(2, StageParams(3, 4)), 0, log, 1,
+      DeepAutoEncoder::StageObserver(), 0,
+      [&](int stage, int epoch, bool warmup, double mse, Net& stageNet) {
+        EXPECT_EQ(3 + 2 * stage, stageNet.getTopologyData().layerCount);
+        stages.push_back(stage); epochs.push_back(epoch); warmups.push_back(warmup); errors.push_back(mse);
+      });
+  ASSERT_EQ(14u, stages.size()) << "7 epochs in each of the 2 stages";
+  for (int i = 0; i < 14; i++) {
+    EXPECT_EQ(i / 7, stages[i]);
+    EXPECT_EQ(i % 7, epochs[i]);
+    EXPECT_EQ(i >= 7 && i < 10, (bool)warmups[i]) << "only the first 3 epochs of the second stage are warm-up";
+    EXPECT_TRUE(std::isfinite(errors[i]));
+    EXPECT_GT(errors[i], 0.);
+  }
+  // the error an epoch measures while it trains is the one of the weights before it
+  EXPECT_NEAR(results[0].mseStart, errors[0], 1e-6 * errors[0]);
+  EXPECT_LT(errors[6], errors[0]);
 }
 
 // The nets of the generator: convolution layers with channels, mirrored by

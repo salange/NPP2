@@ -64,14 +64,21 @@ namespace NPP2 {
     {}
   };
 
-  /** Training parameters of one stage of DeepAutoEncoder::incrementalTrain. */
+  /** Training parameters of one stage of DeepAutoEncoder::incrementalTrain. 
+   * The two rates replace the first parameter of the net's update function
+   * (Adam: the learning rate, RProp: the first step) in this stage only. 
+   * With 0 the stage uses the value the net was given. A small rate lets a 
+   * new pair of layers find its place without tearing apart what the layers
+   * around it have learned. */
   struct StageParams {
     int warmupEpochs;  ///< epochs in which only the two layers new in this stage learn; the layers of the earlier stages are held
     int epochs;        ///< epochs in which all layers of the stage learn
+    FTYPE warmupRate;  ///< first parameter of the update function during the warm-up, 0: as the net has it
+    FTYPE rate;        ///< first parameter of the update function while all layers learn, 0: as the net has it
     
     /** Constructs the parameters of one stage. */
-    StageParams(int warmupEpochs=20, int epochs=50)
-      : warmupEpochs(warmupEpochs), epochs(epochs)
+    StageParams(int warmupEpochs=20, int epochs=50, FTYPE warmupRate=0, FTYPE rate=0)
+      : warmupEpochs(warmupEpochs), epochs(epochs), warmupRate(warmupRate), rate(rate)
     {}
   };
   
@@ -170,6 +177,14 @@ namespace NPP2 {
      * of the stage and the stage's trained autoencoder. */
     typedef std::function<void(int stage, Net& stageNet)> StageObserver;
     
+    /** called by incrementalTrain after each epoch with the number of the 
+     * stage, the number of the epoch within the stage (counted from 0, 
+     * through warm-up and training of all layers), whether it was an epoch
+     * of the warm-up, the mean squared error per output unit as the epoch
+     * measured it while it trained, and the stage's autoencoder. Made for 
+     * drawing learning curves while the training runs. */
+    typedef std::function<void(int stage, int epoch, bool warmup, double mse, Net& stageNet)> EpochObserver;
+    
     /** trains the autoencoder from the outside in, as an alternative to 
      * pretrain. Like pretrain it starts with a shallow autoencoder made of 
      * the two outermost layers. Unlike pretrain, every further stage does 
@@ -200,13 +215,20 @@ namespace NPP2 {
      * \param out            stream for a line of results per stage
      * \param numMiniBatches weight updates per epoch (see Net::train)
      * \param observer       optional function called at the end of each stage
-     * \return the results of the stages, the outermost first */
+     * \param firstStage     stage to start with. With a value above 0 the 
+     *                       layers of the stages before it are taken as 
+     *                       trained, as in a net that was saved after an 
+     *                       earlier stage (a checkpoint) and loaded again.
+     * \param epochObserver  optional function called after each epoch
+     * \return the results of the stages that were trained, the outermost first */
     std::vector<StageResult> incrementalTrain(const PatternSet& patterns, 
                                               const std::vector<StageParams>& params = std::vector<StageParams>(0),
                                               const PatternSet* testPatterns = 0, 
                                               std::ostream& out = std::cout,
                                               int numMiniBatches = 1,
-                                              const StageObserver& observer = StageObserver());
+                                              const StageObserver& observer = StageObserver(),
+                                              int firstStage = 0,
+                                              const EpochObserver& epochObserver = EpochObserver());
     
     /** returns the number of stages of incrementalTrain, which is also the 
      * number of cascades of pretrain: one per pair of encoder and decoder layer. */

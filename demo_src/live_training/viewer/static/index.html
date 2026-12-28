@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N++2 live training</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f6f6f6;
+    --surface: #ffffff;
+    --text: #191919;
+    --text-2: #666666;
+    --line: #e2e2e2;
+    --axis: #b8b8b8;
+    --mark: #191919;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+    --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #111111;
+      --surface: #191919;
+      --text: #efefef;
+      --text-2: #9c9c9c;
+      --line: #303030;
+      --axis: #5a5a5a;
+      --mark: #efefef;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+      --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 24px 32px; background: var(--page); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; margin-bottom: 12px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0; }
+  #state { color: var(--text-2); }
+  .controls { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+  .switch { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+  .switch button {
+    border: 0; background: transparent; color: var(--text-2); font: inherit; padding: 4px 12px; cursor: pointer;
+  }
+  .switch button[aria-pressed="true"] { background: var(--text); color: var(--surface); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  #chart { width: 100%; height: min(62vh, 620px); min-height: 340px; }
+  #empty { color: var(--text-2); padding: 40px 0; text-align: center; }
+  .key { color: var(--text-2); margin: 6px 2px 0; font-size: 13px; }
+  .key svg { vertical-align: middle; margin: 0 4px 0 12px; }
+  .key svg:first-child { margin-left: 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--text-2); font-weight: 500; font-size: 13px; }
+  th:first-child, td:first-child { text-align: left; white-space: normal; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+  tbody tr.focus td:first-child { font-weight: 600; }
+  tbody tr:last-child td { border-bottom: 0; }
+  .swatch { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 8px; }
+  .detail { color: var(--text-2); font-size: 12px; font-weight: 400; }
+  h2 { font-size: 14px; font-weight: 600; margin: 18px 2px 8px; }
+  .note { color: var(--text-2); font-size: 13px; margin: 8px 2px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>N++2 live training</h1>
+  <span id="state">connecting…</span>
+  <div class="controls">
+    <span>error axis</span>
+    <div class="switch" role="group" aria-label="scale of the error axis">
+      <button id="log" aria-pressed="true">log</button>
+      <button id="linear" aria-pressed="false">linear</button>
+    </div>
+  </div>
+</header>
+
+<div class="card">
+  <div id="empty">Waiting for the first line of a log file…</div>
+  <div id="chart" hidden></div>
+  <p class="key" id="key" hidden>
+    <svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/></svg>images trained on
+    <svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2" stroke-dasharray="2 4"/><circle cx="13" cy="4" r="3" fill="currentColor"/></svg>images not trained on
+    <svg width="18" height="12"><rect x="0" y="0" width="18" height="12" fill="currentColor" opacity="0.14"/></svg>warm-up: only the two new layers learn
+    <span id="focusNote"></span>
+  </p>
+</div>
+
+<h2>Runs</h2>
+<div class="card">
+  <table>
+    <thead><tr>
+      <th>Run</th><th>Stage</th><th>Epoch</th><th>Error, trained on</th><th>Error, not trained on</th>
+      <th>… in grey levels</th><th>Rate</th><th>State</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+<p class="note" id="note">Errors are mean squared errors per pixel, pixels from 0 to 1. Grey levels: the root of that error
+  on a scale of 255. Click a run to see its stages in the chart.</p>
+
+<script src="plotly.min.js"></script>
+<script>
+"use strict";
+const MAX_RUNS = 8;                 // one colour per run, never a colour twice
+const runs = new Map();             // file name -> run
+let order = [];                     // file names of the runs shown, oldest first
+let freeSlots = [1, 2, 3, 4, 5, 6, 7, 8];
+let focus = null, focusChosen = false;
+let server = null, next = 0, logAxis = true, dirty = true, lastData = 0, failed = false;
+
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const short = path => path.split("/").pop().replace(/\.jsonl$/, "");
+
+function newRun(file, meta) {
+  const old = runs.get(file);
+  const slot = old ? old.slot : freeSlots.shift();
+  const run = { file, slot, name: (meta && meta.name) || short(file), meta: meta || {}, train: { x: [], y: [] }, test: { x: [], y: [] },
+                stages: [], done: false, started: Date.now(), last: {}, seconds: null };
+  if (run.name === file) run.name = short(file);
+  runs.set(file, run);
+  if (!old) {
+    order.push(file);
+    if (order.length > MAX_RUNS) {  // the oldest run leaves and frees its colour
+      const gone = order.shift();
+      freeSlots.push(runs.get(gone).slot);
+      runs.delete(gone);
+      if (focus === gone) { focus = null; focusChosen = false; }
+      run.slot = run.slot || freeSlots.shift();
+    }
+  }
+  if (!run.slot) run.slot = freeSlots.shift();
+  if (!focusChosen) focus = file;
+  return run;
+}
+
+function take(event) {
+  let run = runs.get(event.run);
+  if (event.type === "run" || event.type === "reset" || !run) run = newRun(event.run, event.type === "run" ? event : null);
+  switch (event.type) {
+    case "stage": run.stages.push(event); break;
+    case "epoch":
+      run.train.x.push(event.epoch); run.train.y.push(event.mse);
+      run.last.epoch = event.epoch + 1; run.last.stage = event.stage; run.last.warmup = event.warmup; run.last.mse = event.mse;
+      break;
+    case "test":
+      run.test.x.push(event.epoch); run.test.y.push(event.mse_test);
+      run.last.test = event.mse_test; run.seconds = event.seconds;
+      break;
+    case "stage_end": run.last.mse = event.mse; run.last.test = event.mse_test; break;
+    case "done": run.done = true; run.last.mse = event.mse; run.last.test = event.mse_test; run.seconds = event.seconds; break;
+  }
+}
+
+const number = value => value == null ? "–" : (value >= 0.01 ? value.toFixed(4) : value.toExponential(2));
+
+function draw() {
+  dirty = false;
+  const shown = order.map(file => runs.get(file));
+  document.getElementById("empty").hidden = shown.length > 0;
+  document.getElementById("chart").hidden = shown.length === 0;
+  document.getElementById("key").hidden = shown.length === 0;
+  if (!shown.length) return;
+
+  const traces = [];
+  for (const run of shown) {
+    const color = css("--s" + run.slot);
+    traces.push({ type: "scatter", mode: "lines", name: run.name, legendgroup: run.file, x: run.train.x, y: run.train.y,
+                  line: { color, width: 2 }, hovertemplate: "%{y:.3e}<extra>" + run.name + "</extra>" });
+    traces.push({ type: "scatter", mode: "lines+markers", name: run.name + ", not trained on", legendgroup: run.file, showlegend: false,
+                  x: run.test.x, y: run.test.y, line: { color, width: 2, dash: "dot" },
+                  marker: { color, size: 6, line: { color: css("--surface"), width: 1 } },
+                  hovertemplate: "%{y:.3e}<extra>" + run.name + ", not trained on</extra>" });
+  }
+
+  const shapes = [], annotations = [];
+  const focused = runs.get(focus);
+  if (focused) {
+    for (const stage of focused.stages) {
+      shapes.push({ type: "line", xref: "x", yref: "paper", x0: stage.epoch, x1: stage.epoch, y0: 0, y1: 1,
+                    line: { color: css("--axis"), width: 1, dash: "dot" } });
+      if (stage.warmup_epochs > 0) {
+        shapes.push({ type: "rect", xref: "x", yref: "paper", x0: stage.epoch, x1: stage.epoch + stage.warmup_epochs, y0: 0, y1: 1,
+                      fillcolor: css("--mark"), opacity: 0.07, line: { width: 0 }, layer: "below" });
+      }
+      annotations.push({ xref: "x", yref: "paper", x: stage.epoch, y: 1, xanchor: "left", yanchor: "bottom", showarrow: false,
+                         text: "stage " + stage.stage + " · code " + stage.code, font: { size: 12, color: css("--text-2") } });
+    }
+  }
+  document.getElementById("focusNote").textContent = focused && shown.length > 1 ? " · stages of " + focused.name : "";
+
+  const axis = { gridcolor: css("--line"), linecolor: css("--axis"), zeroline: false, tickfont: { color: css("--text-2") },
+                 title: { font: { color: css("--text-2"), size: 13 } } };
+  const layout = {
+    paper_bgcolor: css("--surface"), plot_bgcolor: css("--surface"),
+    font: { family: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', color: css("--text"), size: 13 },
+    margin: { l: 70, r: 16, t: 34, b: 48 },
+    xaxis: Object.assign({}, axis, { title: Object.assign({ text: "epoch" }, axis.title), rangemode: "tozero" }),
+    yaxis: Object.assign({}, axis, { title: Object.assign({ text: "mean squared error per pixel" }, axis.title),
+                                     type: logAxis ? "log" : "linear", exponentformat: "power", rangemode: logAxis ? "normal" : "tozero" }),
+    hovermode: "x unified", hoverlabel: { bgcolor: css("--surface"), bordercolor: css("--line"), font: { color: css("--text") } },
+    showlegend: shown.length > 1, legend: { orientation: "h", x: 0, y: -0.2, yanchor: "top", font: { color: css("--text") } },
+    shapes, annotations, uirevision: logAxis ? "log" : "linear",
+    datarevision: next,  // the arrays of a run grow in place: without this plotly takes them as unchanged
+  };
+  Plotly.react("chart", traces, layout, { responsive: true, displaylogo: false,
+                                          modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d"] });
+
+  const rows = document.getElementById("rows");
+  rows.replaceChildren();
+  for (const run of shown.slice().reverse()) {
+    const row = document.createElement("tr");
+    if (run.file === focus) row.className = "focus";
+    row.addEventListener("click", () => { focus = run.file; focusChosen = true; draw(); });
+    const stage = run.stages[run.stages.length - 1];
+    const cell = (text, detail) => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      if (detail) { const span = document.createElement("div"); span.className = "detail"; span.textContent = detail; td.append(span); }
+      row.append(td);
+      return td;
+    };
+    const name = cell("", (run.meta.units ? run.meta.units.join("-") : "") + (run.meta.recipe ? " · " + run.meta.recipe : ""));
+    const swatch = document.createElement("span");
+    swatch.className = "swatch"; swatch.style.background = css("--s" + run.slot);
+    name.prepend(swatch, run.name);
+    cell(stage ? stage.stage + " of " + (run.meta.stages != null ? run.meta.stages - 1 : "?") : "–", stage ? "code " + stage.code : "");
+    cell(run.last.epoch != null ? String(run.last.epoch) : "–");
+    cell(number(run.last.mse));
+    cell(number(run.last.test));
+    cell(run.last.test != null ? (Math.sqrt(run.last.test) * 255).toFixed(1) : "–");
+    cell(stage ? String(parseFloat(Number(run.last.warmup ? stage.warmup_rate : stage.rate).toPrecision(3))) : "–");
+    const seconds = run.seconds != null ? Math.round(run.seconds) + " s" : "";
+    cell(run.done ? "done" : (run.last.warmup ? "warm-up" : (run.last.epoch != null ? "training" : "starting")), seconds);
+    rows.append(row);
+  }
+}
+
+async function poll() {
+  try {
+    const response = await fetch("api/events?since=" + next, { cache: "no-store" });
+    const data = await response.json();
+    if (server !== null && data.server !== server) {  // the server was started anew: forget everything
+      runs.clear(); order = []; freeSlots = [1, 2, 3, 4, 5, 6, 7, 8]; focus = null; focusChosen = false; next = 0;
+      server = data.server; dirty = true;
+      return;
+    }
+    server = data.server;
+    next = data.next;
+    if (data.events.length) {
+      data.events.forEach(take);
+      dirty = true; lastData = Date.now();
+    }
+    failed = false;
+  } catch (error) {
+    failed = true;
+  }
+  const running = order.filter(file => !runs.get(file).done).length;
+  document.getElementById("state").textContent = failed ? "no connection to the backend, trying again…"
+    : order.length === 0 ? "no run yet"
+    : order.length + (order.length === 1 ? " run, " : " runs, ") + running + " training"
+      + (lastData ? " · last data " + new Date(lastData).toLocaleTimeString() : "");
+  if (dirty) draw();
+}
+
+for (const id of ["log", "linear"]) {
+  document.getElementById(id).addEventListener("click", () => {
+    logAxis = id === "log";
+    document.getElementById("log").setAttribute("aria-pressed", String(logAxis));
+    document.getElementById("linear").setAttribute("aria-pressed", String(!logAxis));
+    draw();
+  });
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

@@ -443,6 +443,60 @@ a reconstruction shows, "without car" the images that show less than half.
   rate. That may be why training all layers from the start learned
   nothing; it has not been checked.
 
+A stage can have its own rates, the training can start at a later stage,
+and a function can be called after every epoch:
+
+```cpp
+stages[3] = StageParams(100, 1900, 1e-4, 1e-5);  // warm-up epochs, epochs, rate of the warm-up, rate of all layers
+net->loadNet("saved_after_stage_2.net");         // a checkpoint: saveNet in the function called after a stage
+autoEncoder.incrementalTrain(*pattern, stages, patternTest, std::cout, 10, DeepAutoEncoder::StageObserver(),
+                             3,                  // start with stage 3, the layers of the stages before are trained
+                             [](int stage, int epoch, bool warmup, double mse, Net&) { /* draw a learning curve */ });
+```
+
+The rates replace the first parameter of the update function for that
+stage: Adam's learning rate or RProp's first step. The demo in
+demo_src/live_training uses all three: it trains from the outside in,
+saves and loads checkpoints, and draws the learning curves in a web
+browser while the training runs.
+
+With these, the last stage of the ReLU/Adam check above was tried again
+from a checkpoint: the net saved before its last pair of layers is put
+in, where the code of 16 units reaches 4.5 grey levels. One run each,
+2000 epochs for the last stage where nothing else is said, the first 100
+of them warm-up.
+
+| Code units | Rate in the warm-up | Rate of all layers | Error in grey levels | Car shown | Without car, of 500 |
+| --- | --- | --- | --- | --- | --- |
+| ReLU, 700 epochs (as above) | 0.001 | 0.001 | 9.0 | 0.30 | 382 |
+| ReLU | 0.001 | 0.001 | 7.0 | 0.58 | 149 |
+| ReLU | 0.0001 | 0.0001 | 9.0 | 0.30 | 395 |
+| ReLU | 0.0001 | 0.00001 | 10.1 | 0.09 | 474 |
+| ReLU | 0.00001 | 0.00001 | 10.3 | 0.06 | 485 |
+| ReLU | 0.001 | 0.00001 | 10.0 | 0.12 | 480 |
+| linear | 0.0001 | 0.0001 | 8.8 | 0.37 | 350 |
+| linear | 0.001 | 0.001 | 5.5 | 0.77 | 43 |
+| linear, 2000 epochs more at 0.0003 | | | 4.1 | 0.90 | 15 |
+| linear, 2000 epochs more at 0.0001 | | | 4.3 | 0.87 | 17 |
+
+- Putting in the last pair of layers throws the error on the images
+  trained on to 68 to 70 grey levels (46 with linear code units), far
+  above that of the empty track (10.7).
+- In the 100 epochs of warm-up the two new layers alone bring it down to
+  14 to 63 grey levels, the further the larger the rate. Once all layers
+  learn, every run is at the error of the empty track within 25 to 100
+  epochs, whatever its rate, and leaves it the faster the larger the rate
+  is. So small rates do not help here: they only slow the stage down.
+- Not checked: whether the outer layers lose what they had learned on the
+  way to the empty track, and how far a longer warm-up would get.
+- Linear code units instead of ReLU units help most. The ReLU units are
+  not dead, but only one of the two varies much over the images; with
+  linear units both do.
+- With linear code units and a rate that is lowered at the end, the
+  recipe of ReLU units and Adam reaches what the old recipe reached above
+  (4.1 to 4.3 grey levels, 8 to 12 images without car), in 4300 epochs
+  of 10 updates instead of 3000 of one.
+
 ## Getting it
 
 The latest (development) version of N++2 can be downloaded from GitHub:

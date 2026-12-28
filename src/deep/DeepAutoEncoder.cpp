@@ -226,12 +226,14 @@ Net* DeepAutoEncoder::deriveStageNet(int stage) const
 // training from the outside in: every stage trains the autoencoder of the
 // layers trained so far and one new pair of layers in its middle on the 
 // patterns themselves, and copies all its weights back to the full autoencoder.
-vector<StageResult> DeepAutoEncoder::incrementalTrain(const PatternSet& patterns, const vector<StageParams>& params, const PatternSet* testPatterns, ostream& out, int numMiniBatches, const StageObserver& observer)
+vector<StageResult> DeepAutoEncoder::incrementalTrain(const PatternSet& patterns, const vector<StageParams>& params, const PatternSet* testPatterns, ostream& out, int numMiniBatches, const StageObserver& observer, int firstStage, const EpochObserver& epochObserver)
 {
   vector<StageResult> results;
   const int numStages = getStageCount();
+  assert(firstStage >= 0 && firstStage < numStages);
+  const double outputs = (double)patterns.pattern_count * fullNet->topoData.outCount;
   
-  for (int stage=0; stage < numStages; stage++) { // works from outermost to innermost layers
+  for (int stage=firstStage; stage < numStages; stage++) { // works from outermost to innermost layers
     const StageParams stageParams = (int)params.size() > stage ? params[stage] : StageParams();
     const vector<int> origin = stageLayers(stage, fullNet->topoData.layerCount);
     const int layerCount = origin.size();
@@ -240,35 +242,62 @@ vector<StageResult> DeepAutoEncoder::incrementalTrain(const PatternSet& patterns
     Net* net = deriveStageNet(stage); // the layers of earlier stages come trained, the new ones as the full net holds them
     const int threads = net->numCopies;
     
+    // the update function of the stage with another first parameter (learning rate or first step)
+    FTYPE rated[MAX_PARAMS];
+    for (int i=0; i < MAX_PARAMS; i++) {
+      rated[i] = net->updateParams[i];
+    }
+    const FTYPE ownRate = rated[0];
+    const FTYPE warmupRate = stageParams.warmupRate > 0 ? stageParams.warmupRate : ownRate;
+    const FTYPE rate = stageParams.rate > 0 ? stageParams.rate : ownRate;
+    
     StageResult result;
     result.stage = stage;
     result.layerCount = layerCount;
     result.mseStart = reconstructionError(net, patterns, threads);
+    int epochOfStage = 0;
     
     // warm-up: the layers of the earlier stages are held, so that the 
     // derivatives that come through the untrained layers do not change them
-    if (stage > 0 && stageParams.warmupEpochs > 0) {
+    const bool warmup = stage > 0 && stageParams.warmupEpochs > 0;
+    if (warmup) {
+      if (warmupRate != ownRate) {
+        rated[0] = warmupRate;
+        net->setUpdateFunc(net->updateType, rated);
+      }
       HOLD hold;
       for (int i=1; i < layerCount; i++) {
         if (i != newEncoder && i != newDecoder) {
           net->layers[i]->setUpdateFunction(&hold);
         }
       }
-      for (int epoch=0; epoch < stageParams.warmupEpochs; epoch++) {
-        net->train(&patterns, threads, true, squaredError(), numMiniBatches);
-      }
-      for (int i=1; i < layerCount; i++) { // let them learn again; the new layers keep what their update function has adapted
-        if (i != newEncoder && i != newDecoder) {
-          net->layers[i]->setUpdateFunction(net->updateFunction);
+      for (int epoch=0; epoch < stageParams.warmupEpochs; epoch++, epochOfStage++) {
+        double tss = net->train(&patterns, threads, true, squaredError(), numMiniBatches);
+        if (epochObserver) {
+          epochObserver(stage, epochOfStage, true, tss / outputs, *net);
         }
       }
+      if (rate == warmupRate) {
+        for (int i=1; i < layerCount; i++) { // let them learn again; the new layers keep what their update function has adapted
+          if (i != newEncoder && i != newDecoder) {
+            net->layers[i]->setUpdateFunction(net->updateFunction);
+          }
+        }
+      }
+    }
+    if (rate != (warmup ? warmupRate : ownRate)) { // all layers start anew with the rate of this part
+      rated[0] = rate;
+      net->setUpdateFunc(net->updateType, rated);
     }
     result.mseWarmup = reconstructionError(net, patterns, threads);
     
     // now all layers of the stage learn; in the first stage that includes the warm-up epochs
     const int epochs = stageParams.epochs + (stage == 0 ? stageParams.warmupEpochs : 0);
-    for (int epoch=0; epoch < epochs; epoch++) {
-      net->train(&patterns, threads, true, squaredError(), numMiniBatches);
+    for (int epoch=0; epoch < epochs; epoch++, epochOfStage++) {
+      double tss = net->train(&patterns, threads, true, squaredError(), numMiniBatches);
+      if (epochObserver) {
+        epochObserver(stage, epochOfStage, false, tss / outputs, *net);
+      }
     }
     result.mseEnd = reconstructionError(net, patterns, threads);
     result.mseTest = testPatterns ? reconstructionError(net, *testPatterns, threads) : -1.;
