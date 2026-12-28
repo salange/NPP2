@@ -490,8 +490,9 @@ of them warm-up.
 - Not checked: whether the outer layers lose what they had learned on the
   way to the empty track, and how far a longer warm-up would get.
 - Linear code units instead of ReLU units help most. The ReLU units are
-  not dead, but only one of the two varies much over the images; with
-  linear units both do.
+  not dead. In the two ReLU runs that stayed at 9.0 grey levels only one
+  of the two units varies much over the images; in the better runs both
+  do.
 - With linear code units and a rate that is lowered at the end, the
   recipe of ReLU units and Adam reaches what the old recipe reached above
   (4.1 to 4.3 grey levels, 8 to 12 images without car), in 4300 epochs
